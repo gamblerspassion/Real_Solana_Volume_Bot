@@ -1,0 +1,32 @@
+name: Devnet disposable-wallet custody integration (no trading)
+on:
+  push:
+    branches: [diagnostics/wallet-custody-audit-2026-12-09]
+    paths:
+      - scripts/wallet-devnet-custody-integration-2026-12-09.cjs
+      - .github/workflows/wallet-devnet-custody-integration-2026-12-09.yml
+permissions:
+  contents: read
+jobs:
+  devnet-custody:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Clone draft bot source
+        run: git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
+      - name: Install bot dependencies
+        working-directory: target/src
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Execute disposable-wallet SOL/SPL funding and collection on Solana Devnet
+        working-directory: target/src
+        env:
+          DRY_RUN: 'false'
+          RPC_URL: https://api.devnet.solana.com
+          NODE_ENV: test
+        run: |
+          cp ../../scripts/wallet-devnet-custody-integration-2026-12-09.cjs ./wallet-devnet-custody-test.cjs
+          node -r ts-node/register ./wallet-devnet-custody-test.cjs
