@@ -13,7 +13,7 @@ const {listCustodyJournal,reconcileCustodyJournal,pendingCustodyJournal}=require
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'real-ack-loss-'));
 process.env.CUSTODY_JOURNAL_DIR=path.join(temp,'journal');process.env.BOT_SESSION_ID='synthetic_ack_loss';
 const conn=new Connection(process.env.RPC_URL,'confirmed'),sleep=ms=>new Promise(r=>setTimeout(r,ms));
-async function verifiedAmount(key,atLeast){for(let i=0;i<30;i++){const n=await conn.getBalance(key,'confirmed');if(n>=atLeast)return n;await sleep(400)}throw Error('Timed out waiting for actual validator balance');}
+async function verifiedAmount(key,atLeast){for(let i=0;i<40;i++){const n=await conn.getBalance(key,'confirmed');if(n>=atLeast)return n;await sleep(600)}throw Error('Timed out waiting for actual validator balance');}
 async function transferWithFault(mode,source,target,lamports){
  const baseline=await conn.getBalance(target,'confirmed');
  const actualSend=conn.sendRawTransaction.bind(conn);
@@ -32,7 +32,12 @@ async function transferWithFault(mode,source,target,lamports){
  let returned='',error='';
  try{returned=await submitCustodyTransfer(proxy,tx,source.keypair,[],{timeoutMs:mode==='missing_status'?120:15000,pollIntervalMs:15})}
  catch(e){error=e.message}
+ console.log('REAL_ACK_FAULT_CONTEXT '+JSON.stringify({mode,sendCalls,signature:sentSignature,returned,error}));
  assert.equal(sendCalls,1,'cannot transmit transfer more than once');
+ if(sentSignature){
+   const status=await conn.getSignatureStatus(sentSignature,{searchTransactionHistory:true});
+   console.log('REAL_ACK_FAULT_CHAIN_STATUS '+JSON.stringify({mode,signature:sentSignature,status:status.value}));
+ }
  await verifiedAmount(target,baseline+lamports);
  const after=await conn.getBalance(target,'confirmed');
  assert.equal(after,baseline+lamports,'actual signed transfer must execute exactly once');
@@ -59,7 +64,9 @@ async function transferWithFault(mode,source,target,lamports){
  const admin=new Wallet(),recipient=Keypair.generate().publicKey;
  const sig=await conn.requestAirdrop(admin.keypair.publicKey,0.5*LAMPORTS_PER_SOL);
  await verifiedAmount(admin.keypair.publicKey,400000000);
- await transferWithFault('lost_ack',admin,recipient,10000);
- await transferWithFault('missing_status',admin,recipient,12000);
+ // Creating a fresh address requires >= the validator's rent-exempt
+ // minimum (a previous 10,000-lamport probe was rejected on-chain).
+ await transferWithFault('lost_ack',admin,recipient,2000000);
+ await transferWithFault('missing_status',admin,recipient,1200000);
  console.log('REAL_VALIDATOR_RECEIPT_FAULT_SUMMARY '+JSON.stringify({passed:2,failed:0,actualLocalTransfers:2,mainnetTransfers:0}));
 }finally{fs.rmSync(temp,{recursive:true,force:true})}})().catch(e=>{console.error('REAL_VALIDATOR_RECEIPT_FAULT_FAILED',e.stack||e);process.exitCode=1});
