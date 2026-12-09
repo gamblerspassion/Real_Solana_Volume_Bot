@@ -1,0 +1,38 @@
+name: Headless startup configuration path audit
+on:
+  push:
+    branches: [diagnostics/public-endpoints-2026-12-08]
+    paths: [.github/workflows/headless-startup-config-audit.yml]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 4ab80dcd07ea14bc82d0f3941936652c9b1d3ffe
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Isolate configuration with synthetic settings
+        run: |
+          rm -f .env .env.local .env.production .env.production.local src/.env src/.env.local src/.env.production
+          printf 'RPC_URL=https://example.invalid\n' > src/.env
+          npm ci --prefix src --ignore-scripts --no-audit
+      - name: Compare root working directory against nested configuration
+        run: |
+          python - <<'PY'
+          import subprocess,os,pathlib
+          root=pathlib.Path.cwd()
+          env={k:v for k,v in os.environ.items() if k not in ('RPC_URL','DRY_RUN','DOTENV_CONFIG_PATH')}
+          cmd=[str(root/'src/node_modules/.bin/ts-node'),'--project',str(root/'src/tsconfig.json'),str(root/'src/sessionRunner.ts'),'--session-file','nonexistent-audit-session.json']
+          for label,cwd,extra in [('production_root',root,{}),('nested_directory',root/'src',{}),('root_explicit_env',root,{'RPC_URL':'https://example.invalid'})]:
+              p=subprocess.run(cmd,cwd=cwd,env={**env,**extra},capture_output=True,text=True,timeout=40)
+              msg=p.stderr+p.stdout
+              print(label,'exit',p.returncode,'missing_RPC_error','RPC_URL is not set' in msg,'reached_session_file_check','session file not found' in msg,flush=True)
+          print('No real wallet, session, RPC call or transaction used.')
+          PY
