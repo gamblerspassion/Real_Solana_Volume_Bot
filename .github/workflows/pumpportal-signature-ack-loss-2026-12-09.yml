@@ -1,0 +1,30 @@
+name: PumpPortal signed-transaction acknowledgement loss (no SOL)
+on:
+  push:
+    branches: [diagnostics/wallet-custody-audit-2026-12-09]
+    paths:
+      - scripts/pumpportal-signature-ack-loss-2026-12-09.cjs
+      - .github/workflows/pumpportal-signature-ack-loss-2026-12-09.yml
+permissions:
+  contents: read
+jobs:
+  ack-loss-nobroadcast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '20'}
+      - name: Get actual draft branch
+        run: git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
+      - name: Install frozen bot dependencies
+        working-directory: target/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Test signed original transaction under RPC acknowledgement loss
+        working-directory: target/src
+        env:
+          DRY_RUN: 'false'
+          RPC_URL: https://offline.invalid
+        run: |
+          cp ../../scripts/pumpportal-signature-ack-loss-2026-12-09.cjs ./pumpportal-ack-loss.cjs
+          node --unhandled-rejections=strict -r ts-node/register ./pumpportal-ack-loss.cjs
