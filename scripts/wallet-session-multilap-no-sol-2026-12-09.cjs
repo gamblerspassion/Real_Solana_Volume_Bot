@@ -7,7 +7,7 @@
  * Absolutely no RPC transfers, mainnet SOL, or on-chain trades.
  */
 const scenario=process.env.OFFLINE_LIFECYCLE_CASE||'happy';
-if(!['happy','early_shutdown','swap_unknown','backup_failure','storage_failure','jito_gate'].includes(scenario))throw Error('Invalid scenario');
+if(!['happy','early_shutdown','swap_unknown','backup_failure','storage_failure','jito_gate','low_collected_sol'].includes(scenario))throw Error('Invalid scenario');
 process.env.NODE_ENV='test';
 process.env.DRY_RUN='true';
 process.env.RPC_URL='https://offline.invalid';
@@ -91,6 +91,7 @@ setWalletBackupCallback((wallets,lap)=>{
  assert.equal(sim.getSimTokenBalance(initial[1].publicKey,mint),100);
  // Keep no false initial SOL on trading wallets: full session must only use
  // balances that distributor accounted for.
+ if(scenario==='low_collected_sol')swapConfig.RENT_EXEMPT_SWAP_FEE=0.25;
  const flag={value:true};
  if(scenario==='swap_unknown'){
   const originalSwap=sim.default.prototype.swap;
@@ -114,11 +115,17 @@ setWalletBackupCallback((wallets,lap)=>{
    swap_unknown:'Unable to drain trading tasks before wallet collection',
    backup_failure:'Wallet recovery backup failed before distribution',
    storage_failure:'Failed to persist newly generated wallet keys',
-   jito_gate:'Jito bundle simulation is not offline-safe'
+   jito_gate:'Jito bundle simulation is not offline-safe',
+   low_collected_sol:null
   }[scenario];
   if(expected)assert(runtimeFailure.includes(expected), 'Expected '+expected+'; got '+runtimeFailure);
   else assert.equal(runtimeFailure,'','early stop must collect without error');
-  if(scenario==='early_shutdown'){
+  if(scenario==='low_collected_sol'){
+   assert.equal(laps.length,1,'initial cycle must collect before stopping');
+   assert.equal(rotated.length,0,'no token transfer to an unfunded new wallet');
+   assert(sim.getSimTokenBalance(admin.publicKey,mint)>=1000,'tokens remain in admin');
+   assert.equal(runtimeFailure,'','not enough SOL is a clean stop');
+  }else if(scenario==='early_shutdown'){
    assert(isShutdownRequested());assert.equal(laps.length,1);assert.equal(rotated.length,0);
    assert(sim.getSimSolBalance(admin.publicKey)>.94,'funded SOL must return before stop');
    assert(sim.getSimTokenBalance(admin.publicKey,mint)>=1000,'funded tokens returned');
