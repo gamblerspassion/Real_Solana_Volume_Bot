@@ -1,8 +1,10 @@
 'use strict';
-// DEVNET ONLY: disposable test wallets + synthetic SPL token, no mainnet or swaps.
-// This broadcasts only testnet transfers. It never imports user wallets/keys.
+// ISOLATED TEST NETWORK ONLY: disposable test wallets and synthetic SPL token.
+// When CUSTODY_TEST_RPC is localhost, all transfers stay on the local validator.
 process.env.DRY_RUN='false';
-process.env.RPC_URL='https://api.devnet.solana.com';
+const network=process.env.CUSTODY_TEST_NETWORK || 'devnet';
+process.env.RPC_URL=process.env.CUSTODY_TEST_RPC || 'https://api.devnet.solana.com';
+if(!/^http:\/\/127\.0\.0\.1:8899$/.test(process.env.RPC_URL) && !/^https:\/\/api\.devnet\.solana\.com$/.test(process.env.RPC_URL)){throw Error('Unsafe test RPC: only localhost validator or public Devnet allowed')}
 process.env.PLATFORM_FEE_BPS='0';
 process.env.SESSION_ENCRYPTION_KEY='f'.repeat(64);
 const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
@@ -20,6 +22,7 @@ async function confirmAirdrop(wallet){
  let signature;
  try{signature=await connection.requestAirdrop(wallet.keypair.publicKey,1.5*LAMPORTS_PER_SOL)}
  catch(err){
+  if(network==='local')throw err;
   console.log('DEVNET_INFRA_BLOCKED '+JSON.stringify({phase:'airdrop',reason:String(err.message||err).slice(0,300),trades:0,mainnetTransfers:0}));
   return false;
  }
@@ -30,6 +33,7 @@ async function confirmAirdrop(wallet){
   }catch(e){if(i>=23)throw e}
   await sleep(2000);
  }
+ if(network==='local')throw Error('Local validator airdrop confirmation failed');
  console.log('DEVNET_INFRA_BLOCKED '+JSON.stringify({phase:'airdrop_confirmation',signature,reason:'balance not credited',trades:0,mainnetTransfers:0}));
  return false;
 }
@@ -72,5 +76,5 @@ async function confirmAirdrop(wallet){
  const journal=listCustodyJournal();
  assert(journal.length>=8);
  assert(journal.every(e=>e.state==='confirmed'));
- console.log('DEVNET_ONCHAIN_CUSTODY_PASS '+JSON.stringify({network:'devnet',wallets:2,mintDecimals:6,distributedBaseUnits:'200000000',recoveredBaseUnits:adminAfter.toString(),custodyReceipts:journal.length,confirmedAll:true,trades:0,mainnetTransfers:0,realMainnetFunds:0}));
-})().catch(e=>{console.error('DEVNET_ONCHAIN_CUSTODY_FAILED',e.stack||e);process.exitCode=1}).finally(()=>{fs.rmSync(dir,{recursive:true,force:true})});
+ console.log((network==='local'?'LOCAL_VALIDATOR_ONCHAIN_CUSTODY_PASS':'DEVNET_ONCHAIN_CUSTODY_PASS')+' '+JSON.stringify({network,wallets:2,mintDecimals:6,distributedBaseUnits:'200000000',recoveredBaseUnits:adminAfter.toString(),custodyReceipts:journal.length,confirmedAll:true,trades:0,mainnetTransfers:0,realMainnetFunds:0}));
+})().catch(e=>{console.error((network==='local'?'LOCAL_VALIDATOR_ONCHAIN_CUSTODY_FAILED':'DEVNET_ONCHAIN_CUSTODY_FAILED'),e.stack||e);process.exitCode=1}).finally(()=>{fs.rmSync(dir,{recursive:true,force:true})});
