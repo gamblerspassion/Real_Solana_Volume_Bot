@@ -1,0 +1,87 @@
+name: Historical transfer attribution and live token data validation
+on:
+  push:
+    branches:
+      - diagnostics/public-endpoints-2026-12-08
+    paths:
+      - .github/workflows/historical-attribution.yml
+permissions:
+  contents: read
+jobs:
+  historical-attribution:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Inspect public transfer sources and nearby transaction evidence
+        run: |
+          python - <<'PY'
+          import json, urllib.request, time, datetime
+          URL="https://api.mainnet-beta.solana.com"
+          FEE="5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s"
+          DEX={"675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8","CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK","CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C","6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P","pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA"}
+          def rpc(method,params):
+              for attempt in range(3):
+                  time.sleep(1.1)
+                  try:
+                      req=urllib.request.Request(URL,data=json.dumps({"jsonrpc":"2.0","id":1,"method":method,"params":params}).encode(),headers={"Content-Type":"application/json"})
+                      with urllib.request.urlopen(req,timeout=15) as r: obj=json.load(r)
+                      if "error" in obj: raise RuntimeError(obj["error"])
+                      return obj["result"]
+                  except Exception:
+                      if attempt==2: raise
+                      time.sleep(4*(attempt+1))
+          def detail(sig):
+              return rpc("getTransaction",[sig,{"encoding":"jsonParsed","maxSupportedTransactionVersion":0,"commitment":"finalized"}])
+          rows=rpc("getSignaturesForAddress",[FEE,{"limit":1000,"commitment":"finalized"}])
+          sources=set(); drained=0; positive=0; unknown=0; direct_swap_evidence=0
+          for row in rows:
+              if (row.get("blockTime") or 0)<1767225600: continue
+              try:
+                  tx=detail(row["signature"])
+                  if not tx: raise ValueError("receipt unavailable")
+                  msg=tx["transaction"]["message"]; meta=tx["meta"]
+                  matches=[i["parsed"]["info"] for i in msg["instructions"] if i.get("parsed",{}).get("type")=="transfer" and i["parsed"]["info"].get("destination")==FEE]
+                  if not matches: raise ValueError("no native transfer to default fee address")
+                  src=matches[0]["source"]; sources.add(src)
+                  keys=[k["pubkey"] if isinstance(k,dict) else k for k in msg["accountKeys"]]
+                  idx=keys.index(src); post=meta["postBalances"][idx]; pre=meta["preBalances"][idx]
+                  drained+=post==0; positive+=post>0
+                  hist=rpc("getSignaturesForAddress",[src,{"limit":4,"before":row["signature"],"commitment":"finalized"}])
+                  checked=0; swaps=0
+                  for h in hist:
+                      if not h.get("blockTime") or row["blockTime"]-h["blockTime"]>86400: continue
+                      t=detail(h["signature"])
+                      if not t or t["meta"]["err"] is not None: continue
+                      checked+=1
+                      instructions=t["transaction"]["message"]["instructions"]+[i for group in (t["meta"].get("innerInstructions") or []) for i in group["instructions"]]
+                      programs={i.get("programId") for i in instructions}
+                      logs=t["meta"].get("logMessages") or []
+                      if programs & DEX and any("swap" in s.lower() or "instruction: buy" in s.lower() or "instruction: sell" in s.lower() for s in logs): swaps+=1
+                  direct_swap_evidence+=swaps>0
+                  print(datetime.datetime.fromtimestamp(row["blockTime"],datetime.timezone.utc).isoformat(),"receipt",row["signature"][:12],"lamports",matches[0]["lamports"],"sender balance before",pre,"after",post,"prior confirmed tx checked",checked,"prior DEX swap-log evidence",swaps)
+              except Exception as e:
+                  unknown+=1; print("Unresolved receipt",row["signature"][:12],str(e))
+          print("Unique direct sending addresses",len(sources),"sender drained to zero",drained,"sender retained SOL",positive,"receipts with prior direct-sender swap evidence",direct_swap_evidence,"unresolved",unknown)
+          print("Limited to 4 earlier direct-sender transactions within 24h; no inference about child wallets or causation.")
+          PY
+  token-data:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Compare public token lookup with on-chain mint decimals
+        run: |
+          python - <<'PY'
+          import json, urllib.request, http.cookiejar
+          jar=http.cookiejar.CookieJar()
+          op=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+          with op.open("https://raydiumpump.com/dashboard/volume",timeout=20) as r: print("Dashboard HTTP",r.status)
+          for name,mint in [("BONK","DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"),("USDC","EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v")]:
+              try:
+                  with op.open("https://raydiumpump.com/api/token/lookup?address="+mint,timeout=20) as r: a=json.load(r)
+                  req=urllib.request.Request("https://api.mainnet-beta.solana.com",data=json.dumps({"jsonrpc":"2.0","id":1,"method":"getTokenSupply","params":[mint,{"commitment":"confirmed"}]}).encode(),headers={"Content-Type":"application/json"})
+                  with urllib.request.urlopen(req,timeout=20) as r: b=json.load(r)
+                  actual=b["result"]["value"]["decimals"]
+                  reported=a.get("data",{}).get("token",{}).get("decimals")
+                  print(name,"lookup ok",a.get("ok"),"reported decimals",reported,"on-chain decimals",actual,"match",reported==actual)
+              except Exception as e: print(name,"UNRESOLVED",str(e))
+          PY
