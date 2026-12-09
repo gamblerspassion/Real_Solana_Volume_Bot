@@ -41,6 +41,14 @@ jobs:
         run: |
           cp ../../scripts/wallet-collection-rpc-outage-test-2026-12-09.cjs ./wallet-collection-outage.cjs
           node -r ts-node/register ./wallet-collection-outage.cjs
+      - name: Verify exact SPL and Token-2022 account enumeration and signature reconciliation
+        working-directory: target/src
+        env:
+          RPC_URL: https://offline.invalid
+          DRY_RUN: 'false'
+        run: |
+          cp ../../scripts/wallet-signature-token-program-tests-2026-12-09.cjs ./wallet-signature-token-program-tests.cjs
+          node -r ts-node/register ./wallet-signature-token-program-tests.cjs
       - name: Error propagation tests against actual distribution function
         working-directory: target/src
         env:
