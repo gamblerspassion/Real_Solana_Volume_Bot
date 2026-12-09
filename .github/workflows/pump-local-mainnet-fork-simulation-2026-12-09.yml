@@ -1,0 +1,74 @@
+name: Four path Pump mainnet fork nonbroadcast acceptance
+on:
+  push:
+    branches: [diagnostics/trade-source-compile-2026-12-09]
+permissions:
+  contents: read
+jobs:
+  fork-simulation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      NO_DNA: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Fetch exact Pump adapter source branch
+        run: |
+          git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
+      - name: Install runtime libraries without scripts
+        working-directory: target/src
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Install official Surfpool local simulator
+        run: |
+          curl -fsSL https://run.surfpool.run/ -o /tmp/surfpool-install.sh
+          bash /tmp/surfpool-install.sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          if [ -x "$HOME/.local/bin/surfpool" ]; then "$HOME/.local/bin/surfpool" --version; fi
+          if [ -x "$HOME/.cargo/bin/surfpool" ]; then "$HOME/.cargo/bin/surfpool" --version; fi
+      - name: Start isolated mainnet fork (NO external transaction broadcast)
+        run: |
+          surfpool start --ci --rpc-url https://solana-rpc.publicnode.com --port 8899 > /tmp/surfpool.log 2>&1 &
+          echo "$!" > /tmp/surfpool.pid
+          ready=0
+          for n in $(seq 1 35); do
+            if curl --connect-timeout 1 --max-time 2 -sS -X POST http://127.0.0.1:8899 \
+              -H 'Content-Type: application/json' \
+              --data '{"jsonrpc":"2.0","id":1,"method":"getHealth","params":[]}' | grep -q '"result"'; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ready" != "1" ]; then
+            echo 'SURFPOOL_NOT_READY'
+            tail -70 /tmp/surfpool.log
+            exit 1
+          fi
+          echo 'SURFPOOL_READY_LOCAL_8899'
+      - name: Simulate four trade paths using real Pump SDK primitives and forked accounts
+        working-directory: target/src
+        env:
+          RPC_URL: http://127.0.0.1:8899
+          DRY_RUN: 'false'
+          JITO_ENABLED: 'false'
+          PUMPPORTAL_URL: https://pumpportal.fun/api/trade-local
+        run: |
+          cp ../../scripts/pump-local-fork-simulation-2026-12-09.cjs ./pump-fork-run.cjs
+          node -r ts-node/register ./pump-fork-run.cjs
+      - name: Preserve fork test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pump-local-mainnet-fork-nonbroadcast-2026-12-09
+          path: |
+            target/src/pump-local-fork-summary.json
+            /tmp/surfpool.log
+          if-no-files-found: warn
+      - name: Stop local fork
+        if: always()
+        run: |
+          if [ -f /tmp/surfpool.pid ]; then kill "$(cat /tmp/surfpool.pid)" 2>/dev/null || true; fi
