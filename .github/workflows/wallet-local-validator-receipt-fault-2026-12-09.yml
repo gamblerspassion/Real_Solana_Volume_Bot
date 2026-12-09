@@ -1,0 +1,50 @@
+name: Local Solana receipt-loss fault isolation (no mainnet or swaps)
+on:
+  push:
+    branches: [diagnostics/wallet-custody-audit-2026-12-09]
+    paths:
+      - scripts/wallet-local-validator-receipt-loss-2026-12-09.cjs
+      - .github/workflows/wallet-local-validator-receipt-fault-2026-12-09.yml
+permissions:
+  contents: read
+jobs:
+  genuine-local-receipt-loss:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install official Solana test validator
+        run: |
+          sh -c "$(curl -sSfL --retry 2 https://release.anza.xyz/stable/install)"
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+      - name: Start isolated test validator
+        run: |
+          nohup solana-test-validator --reset --rpc-port 8899 --bind-address 127.0.0.1 --ledger "$RUNNER_TEMP/solana-receipt-ledger" > "$RUNNER_TEMP/receipt-validator.log" 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -fsS -m 2 -H 'Content-Type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"getVersion"}' http://127.0.0.1:8899 | grep -q '"result"'; then
+              echo "LOCAL_VALIDATOR_READY"
+              exit 0
+            fi
+            sleep 2
+          done
+          exit 1
+      - name: Checkout current draft bot and install libraries
+        run: |
+          git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
+          cd target/src && npm install --ignore-scripts --no-audit --no-fund
+      - name: Prove original signed transaction executes exactly once after ack and receipt losses
+        working-directory: target/src
+        env:
+          DRY_RUN: 'false'
+          RPC_URL: http://127.0.0.1:8899
+          CUSTODY_TEST_RPC: http://127.0.0.1:8899
+          NODE_ENV: test
+        run: |
+          cp ../../scripts/wallet-local-validator-receipt-loss-2026-12-09.cjs ./wallet-local-validator-receipt-loss.cjs
+          node -r ts-node/register ./wallet-local-validator-receipt-loss.cjs
+      - name: Validator debug tail if unsuccessful
+        if: failure()
+        run: tail -n 70 "$RUNNER_TEMP/receipt-validator.log" || true
