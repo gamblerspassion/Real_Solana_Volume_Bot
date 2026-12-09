@@ -1,0 +1,40 @@
+name: Current official Pump SDK 4.3.1 API and program audit (offline)
+on:
+  push:
+    branches: [diagnostics/wallet-custody-audit-2026-12-09]
+    paths:
+      - .github/workflows/pump-official-sdk-audit-2026-12-09.yml
+permissions:
+  contents: read
+jobs:
+  official-pump-sdk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - name: Retrieve exact draft trading bot
+        run: |
+          git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
+          git -C target rev-parse HEAD
+      - name: Inspect official Pump v4.3.1 and integrated PumpSwap API (no network trades)
+        working-directory: target/src
+        env:
+          RPC_URL: https://offline.invalid
+          DRY_RUN: 'true'
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm install --no-save --ignore-scripts --no-audit --no-fund @pump-fun/pump-sdk@4.3.1
+          node - <<'JS'
+          const assert=require('node:assert/strict'),p=require('@pump-fun/pump-sdk'),s=require('@pump-fun/pump-sdk/swap');
+          const v=require('@pump-fun/pump-sdk/package.json').version;assert.equal(v,'4.3.1');
+          const pkeys=Object.keys(p).sort(),skeys=Object.keys(s).sort();
+          console.log('OFFICIAL_PUMP_SDK_INSTALLED',v,'BONDING_EXPORTS',pkeys.length,'PUMPSWAP_EXPORTS',skeys.length);
+          console.log('BONDING_TRADE_BUILDER_API',pkeys.filter(x=>/trade|v3|quote|PUMP_SDK|OnlinePump|BONDING_CURVE/i.test(x)).slice(0,75));
+          console.log('PUMPSWAP_V2_BUILDER_API',skeys.filter(x=>/PUMP_AMM_SDK|PumpAmm|Online|Pool|Swap|v2|Quote|multiHop/i.test(x)).slice(0,85));
+          console.log('PUMP_SDK_INSTANCE_METHODS',Object.getOwnPropertyNames(Object.getPrototypeOf(p.PUMP_SDK)).filter(x=>/Buy|Sell|V3|create/i.test(x)));
+          console.log('PUMP_AMM_SDK_INSTANCE_METHODS',Object.getOwnPropertyNames(Object.getPrototypeOf(s.PUMP_AMM_SDK)).filter(x=>/buy|sell|swap|Quote|Pool/i.test(x)));
+          assert(p.PUMP_SDK && s.PUMP_AMM_SDK && p.OnlinePumpSdk && s.OnlinePumpAmmSdk);
+          console.log('OFFICIAL_PUMP_SDK_SWAP_SUBPATH_PASS','realSOL=0','broadcasts=0');
+          JS
