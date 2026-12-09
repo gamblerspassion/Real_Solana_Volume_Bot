@@ -81,6 +81,17 @@ jobs:
         run: |
           cp ../../scripts/wallet-dry-swap-guards-test-2026-12-09.cjs ./wallet-dry-swap-guards.cjs
           node -r ts-node/register ./wallet-dry-swap-guards.cjs
+      - name: Install dashboard dependencies for API and wallet-recovery verification
+        working-directory: target
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Dashboard TypeScript compilation
+        working-directory: target
+        run: ./node_modules/.bin/tsc --noEmit --project tsconfig.json
+      - name: Wallet recovery and encryption Jest tests
+        working-directory: target
+        env:
+          RPC_URL: https://offline.invalid
+        run: ./node_modules/.bin/jest --config jest.config.js --runInBand tests/unit/wallet-recovery.test.ts tests/unit/crypto.test.ts tests/unit/session-file.test.ts
       - name: Error propagation tests against actual distribution function
         working-directory: target/src
         env:
