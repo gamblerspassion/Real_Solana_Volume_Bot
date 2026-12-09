@@ -5,6 +5,7 @@ on:
     paths:
       - scripts/wallet-devnet-custody-integration-2026-12-09.cjs
       - .github/workflows/wallet-local-validator-custody-2026-12-09.yml
+      - scripts/wallet-local-validator-receipt-loss-2026-12-09.cjs
 permissions:
   contents: read
 jobs:
@@ -70,6 +71,16 @@ jobs:
         run: |
           cp ../../scripts/wallet-devnet-custody-integration-2026-12-09.cjs ./wallet-local-validator-custody.cjs
           node -r ts-node/register ./wallet-local-validator-custody.cjs
+      - name: Real validator proves original receipt under lost acknowledgement and status timeout
+        working-directory: target/src
+        env:
+          CUSTODY_TEST_RPC: http://127.0.0.1:8899
+          RPC_URL: http://127.0.0.1:8899
+          DRY_RUN: 'false'
+          NODE_ENV: test
+        run: |
+          cp ../../scripts/wallet-local-validator-receipt-loss-2026-12-09.cjs ./wallet-local-validator-receipt-loss.cjs
+          node -r ts-node/register ./wallet-local-validator-receipt-loss.cjs
       - name: Validator diagnostic tail on failure
         if: failure()
         run: tail -n 120 "$RUNNER_TEMP/solana-validator.log" || true
