@@ -1,0 +1,66 @@
+name: RaydiumPump startup and historical receipt diagnostics
+on:
+  push:
+    branches:
+      - diagnostics/public-endpoints-2026-12-08
+    paths:
+      - .github/workflows/raydiumpump-startup-diagnostics.yml
+permissions:
+  contents: read
+jobs:
+  startup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 4ab80dcd07ea14bc82d0f3941936652c9b1d3ffe
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare isolated checkout
+        run: |
+          rm -f .env .env.local .env.production .env.production.local src/.env src/.env.local src/.env.production
+          npm ci --ignore-scripts --no-audit
+          npm ci --prefix src --ignore-scripts --no-audit
+      - name: Observe actual startup with nonexistent session
+        env:
+          DRY_RUN: 'true'
+          RPC_URL: https://api.mainnet-beta.solana.com
+          SESSION_DIR: /tmp/empty-raydium-diagnostic
+        shell: bash
+        run: |
+          set +e
+          mkdir -p "$SESSION_DIR"
+          ./src/node_modules/.bin/tsc --version
+          ./src/node_modules/.bin/ts-node --version
+          echo 'Invoking unmodified application entrypoint with deliberately nonexistent session, no keys or funds'
+          timeout 35s ./src/node_modules/.bin/ts-node --project src/tsconfig.json src/sessionRunner.ts --session-file nonexistent-diagnostic-session.json
+          rc=$?
+          echo "HEADLESS_EXIT_CODE=$rc"
+          if test "$rc" = 124; then echo 'Startup timed out'; fi
+  public-receipt-history:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Read public fee-address transaction signatures without sending transactions
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json, urllib.request, datetime, collections
+          url="https://api.mainnet-beta.solana.com"
+          address="5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s"
+          request=urllib.request.Request(url,data=json.dumps({"jsonrpc":"2.0","id":1,"method":"getSignaturesForAddress","params":[address,{"limit":1000,"commitment":"finalized"}]}).encode(),headers={"Content-Type":"application/json"})
+          with urllib.request.urlopen(request,timeout=25) as res: j=json.load(res)
+          if "error" in j: print("RPC error:",j["error"]); raise SystemExit(1)
+          rows=j["result"]
+          print("Default source-code fee address; production override unverified.")
+          print("Signature count returned:",len(rows))
+          print("Successful:",sum(x["err"] is None for x in rows),"Failed:",sum(x["err"] is not None for x in rows))
+          dates=collections.Counter(datetime.datetime.fromtimestamp(x["blockTime"],datetime.timezone.utc).strftime("%Y-%m") for x in rows if x.get("blockTime"))
+          print("UTC month counts:",dict(sorted(dates.items())))
+          print("Recent signatures (public):")
+          for x in rows[:10]: print(x["signature"],x.get("blockTime"),"success" if x["err"] is None else "failed")
+          PY
