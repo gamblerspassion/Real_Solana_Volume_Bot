@@ -1,0 +1,35 @@
+name: Generate and validate frozen Yarn lock for current Raydium SDK
+on:
+  push:
+    branches: [diagnostics/wallet-custody-audit-2026-12-09]
+    paths: [.github/workflows/raydium-yarn-lockfile-2026-12-09.yml]
+permissions:
+  contents: read
+jobs:
+  render-compatible-yarn-lock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - name: Retrieve exact draft revision and Yarn version
+        run: |
+          git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
+          git -C target rev-parse HEAD
+          yarn --version
+          node --version
+      - name: Regenerate and verify frozen Yarn install like Render without lifecycle scripts
+        working-directory: target
+        env:
+          RPC_URL: https://offline.invalid
+          DRY_RUN: 'true'
+          YARN_ENABLE_IMMUTABLE_INSTALLS: 'false'
+        run: |
+          yarn install --ignore-scripts --non-interactive
+          grep -q '0.2.88-alpha' yarn.lock
+          yarn --frozen-lockfile install --ignore-scripts --non-interactive
+          node -e 'const p=require("./package.json"),s=require("@raydium-io/raydium-sdk-v2/package.json");if(p.dependencies["@raydium-io/raydium-sdk-v2"]!=="0.2.88-alpha"||s.version!=="0.2.88-alpha")throw Error("Frozen Yarn SDK mismatch");console.log("FROZEN_YARN_LATEST_RAYDIUM_PASS "+s.version)'
+          npx tsc --noEmit --project tsconfig.json
+          echo RENDER_YARN_DASHBOARD_TYPESCRIPT_PASS
+          node -e 'const fs=require("fs"),crypto=require("crypto");const d=fs.readFileSync("yarn.lock");console.log("YARNLOCK64_METADATA="+JSON.stringify({bytes:d.length,sha256:crypto.createHash("sha256").update(d).digest("hex")}));const v=d.toString("base64");for(let i=0;i<v.length;i+=2400)console.log("YARNLOCK64_CHUNK="+v.slice(i,i+2400));console.log("YARNLOCK64_COMPLETE")'
