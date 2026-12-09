@@ -1,0 +1,83 @@
+name: Verify official Pump market account validation
+on:
+  push:
+    branches:
+      - diagnostics/trade-source-compile-2026-12-09
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Fetch the actual individual-trade fix branch
+        run: git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
+      - name: Install runtime SDKs without scripts
+        working-directory: target/src
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Type-check amended production modules
+        working-directory: target/src
+        run: |
+          printf '%s\n' '{"extends":"./tsconfig.json","include":["RaydiumSwap.ts","pool-keys.ts","pumpMarketValidation.ts"],"exclude":["node_modules"]}' > tsconfig.trade-integration.json
+          ./node_modules/.bin/tsc --noEmit --project tsconfig.trade-integration.json
+      - name: Execute actual market verification with synthetic account bytes
+        working-directory: target/src
+        run: |
+          node -r ts-node/register <<'NODE'
+          const assert=require('node:assert/strict');
+          const {PublicKey, Keypair}=require('@solana/web3.js');
+          const {verifySolQuotedPumpMarket}=require('./pumpMarketValidation.ts');
+          const mint=Keypair.generate().publicKey;
+          const pool=Keypair.generate().publicKey;
+          const USDC=new PublicKey('EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v');
+          const WSOL=new PublicKey('So11111111111111111111111111111111111111112');
+          const pump=new PublicKey('6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P');
+          const amm=new PublicKey('pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA');
+          const curveInfo={mint:mint.toBase58(),dexId:'pumpfun',pairAddress:Keypair.generate().publicKey.toBase58()};
+          const poolInfo={mint:mint.toBase58(),dexId:'pump-amm',pairAddress:pool.toBase58()};
+          function curve({bytes=115,complete=false,quote=WSOL,badDisc=false}={}){
+            const data=Buffer.alloc(bytes);
+            if(!badDisc)Buffer.from([23,183,248,55,96,216,172,96]).copy(data,0);
+            data[48]=complete?1:0;
+            if(bytes>=115&&!quote.equals(WSOL))quote.toBuffer().copy(data,83);
+            return data;
+          }
+          function ammData({base=mint,quote=WSOL,badDisc=false}={}){
+            const data=Buffer.alloc(107);
+            if(!badDisc)Buffer.from([241,154,109,4,17,177,109,188]).copy(data,0);
+            base.toBuffer().copy(data,43);
+            quote.toBuffer().copy(data,75);
+            return data;
+          }
+          function conn(data,owner){return {getAccountInfo:async()=>data?{data,owner}:null}};
+          async function pass(label, info, data, owner, expected){
+            const result=await verifySolQuotedPumpMarket(conn(data,owner),mint.toBase58(),info);
+            assert.equal(result,expected,label);console.log('PASS',label);
+          }
+          async function reject(label,info,data,owner,code){
+            await assert.rejects(verifySolQuotedPumpMarket(conn(data,owner),mint.toBase58(),info),e=>e.message.includes(code),label);
+            console.log('PASS',label);
+          }
+          (async()=>{
+            await pass('legacy SOL bonding curve',curveInfo,curve({bytes:49}),pump,'bonding-curve');
+            await pass('modern SOL bonding curve',curveInfo,curve(),pump,'bonding-curve');
+            await reject('USDC quote rejected before signing',curveInfo,curve({quote:USDC}),pump,'PUMP_UNSUPPORTED_QUOTE_MINT');
+            await reject('completed curve rejected',curveInfo,curve({complete:true}),pump,'PUMP_CURVE_COMPLETE');
+            await reject('bad discriminator',curveInfo,curve({badDisc:true}),pump,'PUMP_MARKET_UNVERIFIED');
+            await reject('incorrect program owner',curveInfo,curve(),amm,'PUMP_MARKET_UNVERIFIED');
+            await reject('partial account',curveInfo,curve({bytes:100}),pump,'PUMP_MARKET_UNVERIFIED');
+            await pass('valid SOL PumpSwap pool',poolInfo,ammData(),amm,'pump-amm');
+            await reject('USDC-quoted PumpSwap rejected',poolInfo,ammData({quote:USDC}),amm,'PUMP_UNSUPPORTED_QUOTE_MINT');
+            await reject('wrong base mint rejected',poolInfo,ammData({base:USDC}),amm,'PUMP_MARKET_MINT_MISMATCH');
+            await reject('wrong PumpSwap program owner',poolInfo,ammData(),pump,'PUMP_MARKET_UNVERIFIED');
+            await reject('missing pool',poolInfo,null,amm,'PUMP_MARKET_UNVERIFIED');
+            await reject('invalid pool discriminator',poolInfo,ammData({badDisc:true}),amm,'PUMP_MARKET_UNVERIFIED');
+            await reject('market mint mismatch',{...curveInfo,mint:USDC.toBase58()},curve(),pump,'PUMP_MARKET_MINT_MISMATCH');
+            await reject('unsupported venue',{...curveInfo,dexId:'unknown'},curve(),pump,'PUMP_MARKET_UNVERIFIED');
+            console.log('RESULT 15/15 account validation cases passed; no transactions signed or sent');
+          })().catch(e=>{console.error(e.message);process.exit(1)});
+          NODE
