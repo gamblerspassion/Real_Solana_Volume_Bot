@@ -1,0 +1,61 @@
+name: Two full local-validator wallet sessions without real trading
+on:
+  push:
+    branches: [diagnostics/wallet-custody-audit-2026-12-09]
+    paths:
+      - scripts/wallet-local-validator-two-lap-session-2026-12-09.cjs
+      - .github/workflows/wallet-local-validator-two-lap-session-2026-12-09.yml
+permissions:
+  contents: read
+jobs:
+  actual-session-custody:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install official Solana local validator
+        run: |
+          sh -c "$(curl -sSfL --retry 2 https://release.anza.xyz/stable/install)"
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+      - name: Start isolated localhost Solana validator
+        run: |
+          nohup solana-test-validator --reset --rpc-port 8899 --bind-address 127.0.0.1 --ledger "$RUNNER_TEMP/two-lap-session-ledger" > "$RUNNER_TEMP/two-lap-validator.log" 2>&1 &
+          for i in $(seq 1 70); do
+            if curl -fsS -m 2 -H 'Content-Type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"getVersion"}' http://127.0.0.1:8899 | grep -q '"result"'; then echo LOCAL_VALIDATOR_READY; exit 0; fi
+            sleep 2
+          done
+          exit 1
+      - name: Download exact draft and install libraries
+        run: |
+          git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
+          git -C target rev-parse HEAD
+          cd target/src
+          npm install --ignore-scripts --no-audit --no-fund
+      - name: Two complete session laps with real local classic SPL and SOL custody
+        working-directory: target/src
+        env:
+          CUSTODY_TEST_RPC: http://127.0.0.1:8899
+          CUSTODY_TEST_TOKEN_PROGRAM: classic
+          RPC_URL: http://127.0.0.1:8899
+          DRY_RUN: 'false'
+          NODE_ENV: test
+        run: |
+          cp ../../scripts/wallet-local-validator-two-lap-session-2026-12-09.cjs ./wallet-local-two-laps.cjs
+          node -r ts-node/register ./wallet-local-two-laps.cjs
+      - name: Two complete session laps with real local Token-2022 and SOL custody
+        working-directory: target/src
+        env:
+          CUSTODY_TEST_RPC: http://127.0.0.1:8899
+          CUSTODY_TEST_TOKEN_PROGRAM: '2022'
+          RPC_URL: http://127.0.0.1:8899
+          DRY_RUN: 'false'
+          NODE_ENV: test
+        run: |
+          cp ../../scripts/wallet-local-validator-two-lap-session-2026-12-09.cjs ./wallet-local-two-laps.cjs
+          node -r ts-node/register ./wallet-local-two-laps.cjs
+      - name: Validator diagnostics if a test fails
+        if: failure()
+        run: tail -n 90 "$RUNNER_TEMP/two-lap-validator.log" || true
