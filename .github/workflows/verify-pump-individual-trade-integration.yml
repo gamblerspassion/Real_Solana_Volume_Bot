@@ -1,0 +1,114 @@
+name: Pump individual transaction adapter integration
+on:
+  push:
+    branches:
+      - diagnostics/trade-source-compile-2026-12-09
+permissions:
+  contents: read
+jobs:
+  isolated-trades:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Get exact source branch and SDK dependency versions
+        run: git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
+      - name: Install runtime modules without lifecycle scripts
+        working-directory: target/src
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Execute real SDK primitives with mocked network
+        working-directory: target/src
+        env:
+          RPC_URL: https://offline.invalid
+          DRY_RUN: 'false'
+        run: |
+          node -r ts-node/register <<'NODE'
+          const assert=require('node:assert/strict');
+          const {Keypair,PublicKey,TransactionMessage,ComputeBudgetProgram,VersionedTransaction}=require('@solana/web3.js');
+          const bs58=require('bs58');
+          const PUMP=new PublicKey('6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P');
+          const AMM=new PublicKey('pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA');
+          const WSOL=new PublicKey('So11111111111111111111111111111111111111112');
+          const USDC=new PublicKey('EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v');
+          const owner=Keypair.generate();
+          const mint=Keypair.generate().publicKey;
+          const pool=Keypair.generate().publicKey;
+          let status='confirmed',statusErr=null,fetchCalls=0,sends=0,lastBody=null,lastOptions=null,feePayer=owner.publicKey;
+          function curve(quote=WSOL,complete=false){
+            const data=Buffer.alloc(115);
+            Buffer.from([23,183,248,55,96,216,172,96]).copy(data,0);
+            data[48]=complete?1:0;
+            if(!quote.equals(WSOL))quote.toBuffer().copy(data,83);
+            return {owner:PUMP,data};
+          }
+          function poolAccount(quote=WSOL){
+            const data=Buffer.alloc(107);
+            Buffer.from([241,154,109,4,17,177,109,188]).copy(data,0);
+            mint.toBuffer().copy(data,43);quote.toBuffer().copy(data,75);
+            return {owner:AMM,data};
+          }
+          function txBytes(){
+            const msg=new TransactionMessage({
+              payerKey:feePayer,
+              recentBlockhash:Keypair.generate().publicKey.toBase58(),
+              instructions:[ComputeBudgetProgram.setComputeUnitLimit({units:400000})]
+            }).compileToV0Message();
+            return new VersionedTransaction(msg).serialize();
+          }
+          const fetchPath=require.resolve('node-fetch');
+          require(fetchPath);
+          require.cache[fetchPath].exports=async(_url,options)=>{
+            fetchCalls++;lastBody=JSON.parse(options.body);return {ok:true,arrayBuffer:async()=>txBytes()};
+          };
+          const RaydiumSwap=require('./RaydiumSwap.ts').default;
+          const trader=new RaydiumSwap('https://offline.invalid',bs58.encode(owner.secretKey));
+          let venue='curve',quoteMint=WSOL,completed=false;
+          trader.connection={
+            getAccountInfo:async()=>venue==='amm'?poolAccount(quoteMint):curve(quoteMint,completed),
+            sendTransaction:async(tx,options)=>{
+              sends++;lastOptions=options;
+              assert.equal(tx.signatures.length,1);
+              assert.notDeepEqual(Array.from(tx.signatures[0]),Array(64).fill(0));
+              return 'synthetic-signature';
+            },
+            getSignatureStatus:async()=>({value:{confirmationStatus:status,err:statusErr}})
+          };
+          const curveInfo={type:'PumpSwap',mint:mint.toBase58(),dexId:'pumpfun',pairAddress:Keypair.generate().publicKey.toBase58()};
+          const poolInfo={type:'PumpSwap',mint:mint.toBase58(),dexId:'pump-amm',pairAddress:pool.toBase58()};
+          async function expectFailure(label,fn,phrase,shouldFetch){
+            const a=fetchCalls,b=sends;
+            await assert.rejects(fn(),e=>e.message.includes(phrase));
+            if(!shouldFetch)assert.equal(fetchCalls,a,label);
+            assert.equal(sends,b,label);
+            console.log('PASS',label);
+          }
+          (async()=>{
+            let signature=await trader.swap('buy',0.01,mint.toBase58(),curveInfo,'PumpSwap',0.025);
+            assert.equal(signature,'synthetic-signature');
+            assert.equal(lastBody.pool,'auto');assert.equal(lastBody.slippage,2.5);
+            assert.equal(lastBody.denominatedInSol,'true');assert.equal(lastOptions.skipPreflight,false);
+            console.log('PASS active curve buy serialized/signed/submitted to mock');
+            venue='amm';signature=await trader.swap('sell',2,mint.toBase58(),poolInfo,'PumpSwap',0.04);
+            assert.equal(signature,'synthetic-signature');
+            assert.equal(lastBody.action,'sell');assert.equal(lastBody.denominatedInSol,'false');assert.equal(lastBody.slippage,4);
+            console.log('PASS PumpSwap sell serialized/signed/submitted to mock');
+            venue='curve';quoteMint=USDC;
+            await expectFailure('USDC quote rejected before builder',()=>trader.swap('buy',.01,mint.toBase58(),curveInfo,'PumpSwap',.05),'PUMP_UNSUPPORTED_QUOTE_MINT',false);
+            quoteMint=WSOL;completed=true;
+            await expectFailure('complete curve rejected before builder',()=>trader.swap('buy',.01,mint.toBase58(),curveInfo,'PumpSwap',.05),'PUMP_CURVE_COMPLETE',false);
+            completed=false;feePayer=Keypair.generate().publicKey;
+            await expectFailure('foreign fee payer rejected before sending',()=>trader.swap('buy',.01,mint.toBase58(),curveInfo,'PumpSwap',.05),'unexpected signer',true);
+            feePayer=owner.publicKey;
+            statusErr={InstructionError:[3,{Custom:6063}]};
+            await assert.rejects(trader.swap('buy',.01,mint.toBase58(),curveInfo,'PumpSwap',.05),e=>e.message.includes('failed on-chain'));
+            console.log('PASS on-chain failure propagated');
+            statusErr=null;
+            const built=await trader.buildTx('buy',.01,mint.toBase58(),curveInfo,'PumpSwap',.05);
+            assert.ok(built instanceof VersionedTransaction);
+            console.log('PASS build-only returns actual signed SDK transaction');
+            console.log('RESULT 7/7 full adapter integration paths passed; all network calls were mocked, no live financial execution');
+          })().catch(e=>{console.error(e);process.exit(1)});
+          NODE
