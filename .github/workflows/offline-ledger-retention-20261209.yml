@@ -1,0 +1,46 @@
+name: Offline historical receipt retention audit
+on:
+  push:
+    branches: [diagnostics/public-endpoints-2026-12-08]
+    paths: [.github/workflows/offline-ledger-retention-20261209.yml]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 4ab80dcd07ea14bc82d0f3941936652c9b1d3ffe
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Audit historical receipt retention using temporary fixtures
+        run: |
+          node --experimental-strip-types --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import os from 'node:os';
+          import path from 'node:path';
+          import {recordFeeCollection,getAnalyticsSummary} from './lib/analytics.ts';
+          const root=fs.mkdtempSync(path.join(os.tmpdir(),'retention-audit-'));
+          process.env.SESSION_DIR=root;
+          const file=path.join(root,'_analytics.json');
+          const ts=Date.now()-1000;
+          const first={type:'fee',ts,sessionId:'old-fixture',adminBalanceSol:2,feeSol:0.03,walletCount:1,txHash:'synthetic-old-receipt'};
+          const filler=Array.from({length:9999},(_,i)=>({type:'volume',ts:ts+1,sessionId:'fixture-'+i,swapType:'buy',amountSol:0}));
+          try {
+            fs.writeFileSync(file,JSON.stringify({events:[first,...filler],lastUpdated:ts}));
+            const before=getAnalyticsSummary();
+            recordFeeCollection({sessionId:'new-fixture',adminBalanceLamports:1000000000,feeLamports:15000000,walletCount:1,txHash:'synthetic-new-receipt'});
+            const after=getAnalyticsSummary();
+            const retained=JSON.parse(fs.readFileSync(file,'utf8'));
+            console.log('INITIAL_RECORDS',10000,'RETAINED_RECORDS',retained.events.length);
+            console.log('HISTORICAL_RECEIPT_REMOVED',!retained.events.some(e=>e.txHash==='synthetic-old-receipt'));
+            console.log('ALL_TIME_BEFORE',before.allTime.feeSol,'ALL_TIME_AFTER',after.allTime.feeSol);
+            console.log('ALL_TIME_TOTAL_DECREASED_AFTER_POSITIVE_RECEIPT',after.allTime.feeSol<before.allTime.feeSol);
+            console.log('SYNTHETIC_ONLY_NO_NETWORK_OR_FUNDS',true);
+          } finally {fs.rmSync(root,{recursive:true,force:true})}
+          JS
