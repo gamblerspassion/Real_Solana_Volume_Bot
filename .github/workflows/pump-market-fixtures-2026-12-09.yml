@@ -1,0 +1,51 @@
+name: Discover SOL quote Pump market fixtures read-only
+on:
+  push:
+    branches: [diagnostics/trade-source-compile-2026-12-09]
+permissions:
+  contents: read
+jobs:
+  markets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Discover eligible live markets without posting transactions
+        run: |
+          python3 - <<'PY'
+          import json,urllib.request,urllib.parse,time
+          base='https://api.dexscreener.com'
+          def get(path):
+            url=base+path
+            req=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0','Accept':'application/json'})
+            with urllib.request.urlopen(req,timeout=25) as r:return json.load(r)
+          mints=[]
+          for path in ['/token-profiles/latest/v1','/token-boosts/latest/v1','/token-boosts/top/v1']:
+            try:
+              data=get(path)
+              v=[p['tokenAddress'] for p in data if p.get('chainId')=='solana' and p.get('tokenAddress')]
+              mints.extend(v)
+              print('FEED',path,'solana_mints',len(v))
+            except Exception as e:print('FEED_ERROR',path,str(e)[:130])
+          mints=list(dict.fromkeys(mints))[:75]
+          cats={}
+          for k in range(0,len(mints),25):
+            batch=','.join(mints[k:k+25])
+            try:
+              pairs=get('/tokens/v1/solana/'+batch)
+              for p in pairs if isinstance(pairs,list) else []:
+                if p.get('chainId')!='solana':continue
+                quote=p.get('quoteToken',{}).get('address')
+                base=p.get('baseToken',{}).get('address')
+                dex=str(p.get('dexId','')).lower()
+                if 'pump' not in dex:continue
+                stage='amm' if dex in ('pump-amm','pumpswap') else 'curve'
+                key=(stage,'sol' if quote=='So11111111111111111111111111111111111111112' else 'other')
+                cats.setdefault(key,[]).append(p)
+              print('PAIR_BATCH',k//25,'pairs',len(pairs) if isinstance(pairs,list) else 'notarray')
+            except Exception as e:print('PAIR_BATCH_ERROR',k//25,str(e)[:170])
+            time.sleep(.2)
+          for key,arr in sorted(cats.items()):
+            print('MARKET_CATEGORY',key,'count',len(arr))
+            for p in sorted(arr,key=lambda x:(x.get('liquidity',{}).get('usd') or 0),reverse=True)[:5]:
+              print('MARKET',json.dumps({'stage':key[0],'quote':key[1],'dex':p.get('dexId'),'mint':p.get('baseToken',{}).get('address'),'pool':p.get('pairAddress'),'quoteMint':p.get('quoteToken',{}).get('address'),'liquidityUSD':p.get('liquidity',{}).get('usd')}))
+          PY
