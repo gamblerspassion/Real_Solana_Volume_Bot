@@ -1,0 +1,38 @@
+name: Bot wallet custody safety audit (no live transactions)
+on:
+  push:
+    branches: [diagnostics/wallet-custody-audit-2026-12-09]
+permissions:
+  contents: read
+jobs:
+  wallet-custody:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Fetch actual draft trading source with custody functions
+        run: |
+          git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
+          git -C target rev-parse HEAD
+      - name: Install dependencies without running lifecycle scripts
+        working-directory: target/src
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Simulated SOL and token collection/distribution with balance conservation checks
+        working-directory: target/src
+        env:
+          RPC_URL: https://offline.invalid
+          DRY_RUN: 'true'
+        run: |
+          cp ../../scripts/wallet-custody-dry-audit-2026-12-09.cjs ./wallet-audit-dry.cjs
+          node -r ts-node/register ./wallet-audit-dry.cjs
+      - name: Error propagation tests against actual distribution function
+        working-directory: target/src
+        env:
+          RPC_URL: https://offline.invalid
+          DRY_RUN: 'false'
+        run: |
+          cp ../../scripts/wallet-custody-error-audit-2026-12-09.cjs ./wallet-audit-error.cjs
+          node -r ts-node/register ./wallet-audit-error.cjs
