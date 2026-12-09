@@ -1,0 +1,72 @@
+name: Historical protocol comparison retry
+on:
+  push:
+    branches: [diagnostics/public-endpoints-2026-12-08]
+    paths: [.github/workflows/historical-protocol-comparison-retry.yml]
+permissions:
+  contents: read
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Compare historical public transaction program evidence
+        run: |
+          python - <<'PY'
+          import json, urllib.request, time, collections
+          URL="https://api.mainnet-beta.solana.com"
+          SIG="2UJwEWnpFVC3EwDkVJhVttNocnP2hgiSM1v7tT7k3QHxGnFbPvmmDTr544hHGhjJME6VFw3s55JFytzirEPAKfx"
+          FEE="5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s"
+          def rpc(method,params):
+              for attempt in range(3):
+                  time.sleep(1)
+                  try:
+                      req=urllib.request.Request(URL,data=json.dumps({"jsonrpc":"2.0","id":1,"method":method,"params":params}).encode(),headers={"Content-Type":"application/json"})
+                      with urllib.request.urlopen(req,timeout=15) as r: j=json.load(r)
+                      if "error" in j: raise RuntimeError(j["error"])
+                      return j["result"]
+                  except Exception:
+                      if attempt==2: raise
+                      time.sleep(4*(attempt+1))
+          def detail(s):
+              for attempt in range(3):
+                  r=rpc("getTransaction",[s,{"encoding":"jsonParsed","maxSupportedTransactionVersion":0,"commitment":"finalized"}])
+                  if r is not None: return r
+                  time.sleep(2)
+              return None
+          def transfers(tx):
+              ins=tx["transaction"]["message"]["instructions"]+[i for g in (tx["meta"].get("innerInstructions") or []) for i in g["instructions"]]
+              return [p["info"] for i in ins if isinstance((p:=i.get("parsed",{})),dict) and p.get("type")=="transfer" and "lamports" in p.get("info",{})]
+          r=detail(SIG)
+          if not r:
+              SIG="2khxZe3f7ZhUhMugdkdbxqKuQj12wKVGtk5CKwVQQENqGRjeHvLLBrvpgwVomyAroKsYH8HFcR3pBrW4wRmRssd3"
+              r=detail(SIG)
+          if not r:
+              print("Historical receipt unavailable from public RPC after retries")
+              raise SystemExit(0)
+          ts=r["blockTime"]; payer=next(p["source"] for p in transfers(r) if p.get("destination")==FEE)
+          h=rpc("getSignaturesForAddress",[payer,{"before":SIG,"limit":60,"commitment":"finalized"}])
+          targets=set()
+          for x in h:
+              if not x.get("blockTime") or ts-x["blockTime"]>1200 or x["err"]: continue
+              t=detail(x["signature"])
+              if t: targets.update(p["destination"] for p in transfers(t) if p.get("source")==payer and p.get("destination") not in (FEE,payer))
+          seen=set(); samples=0; inspected=0
+          for addr in sorted(targets):
+              hist=rpc("getSignaturesForAddress",[addr,{"limit":30,"commitment":"finalized"}])
+              for x in hist:
+                  if x["signature"] in seen or x.get("err") or not x.get("blockTime") or not ts-1200<=x["blockTime"]<=ts+86400: continue
+                  seen.add(x["signature"]); t=detail(x["signature"])
+                  if not t: continue
+                  inspected+=1
+                  logs=t["meta"].get("logMessages") or []
+                  if not any(s in " ".join(logs).lower() for s in ["instruction: swap","instruction: buy","instruction: sell","swapbasein","swapbaseout"]): continue
+                  print("Successful sample",x["signature"])
+                  print("Top-level programs",sorted({i.get("programId","unknown") for i in t["transaction"]["message"]["instructions"]}))
+                  for line in logs:
+                      if "Instruction: Buy" in line or "Instruction: Sell" in line or "Instruction: Swap" in line or (line.startswith("Program ") and " invoke " in line): print(line)
+                  samples+=1
+                  if samples>=3: break
+              if samples>=3: break
+          print("Successful samples",samples,"transactions inspected",inspected,"Attribution to application not established.")
+          PY
