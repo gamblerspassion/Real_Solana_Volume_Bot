@@ -1,0 +1,83 @@
+name: Read-only receipt types and owner service diagnostics
+on:
+  push:
+    branches:
+      - diagnostics/public-endpoints-2026-12-08
+    paths:
+      - .github/workflows/receipt-types-owner-service.yml
+permissions:
+  contents: read
+jobs:
+  owner-service:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Identify public hosting and protected API status
+        run: |
+          getent ahostsv4 raydiumpump.com | sort -u
+          curl -sSI --max-time 20 https://raydiumpump.com/ | grep -Ei '^(HTTP|server:|via:|x-powered-by:|cf-ray:|x-vercel-id:|x-render-origin-server:)'
+          for path in /api/admin/users /api/admin/wallets /api/analytics; do
+            printf '%s ' "$path"
+            curl -sS --max-time 20 -w ' HTTP %{http_code}\n' "https://raydiumpump.com$path"
+          done
+  receipt-types:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Aggregate historical transaction classifications without credentials
+        run: |
+          python - <<'PY'
+          import json, urllib.request, time, datetime, collections
+          URL="https://api.mainnet-beta.solana.com"
+          FEE="5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s"
+          def rpc(method,params):
+              for i in range(3):
+                  time.sleep(1.1)
+                  try:
+                      req=urllib.request.Request(URL,data=json.dumps({"jsonrpc":"2.0","id":1,"method":method,"params":params}).encode(),headers={"Content-Type":"application/json"})
+                      with urllib.request.urlopen(req,timeout=15) as r: obj=json.load(r)
+                      if "error" in obj: raise RuntimeError(obj["error"])
+                      return obj["result"]
+                  except Exception:
+                      if i==2: raise
+                      time.sleep(4*(i+1))
+          def detail(sig):
+              return rpc("getTransaction",[sig,{"encoding":"jsonParsed","maxSupportedTransactionVersion":0,"commitment":"finalized"}])
+          def instructions(tx):
+              return tx["transaction"]["message"]["instructions"]+[i for g in (tx["meta"].get("innerInstructions") or []) for i in g["instructions"]]
+          rows=rpc("getSignaturesForAddress",[FEE,{"limit":1000,"commitment":"finalized"}])
+          senders=collections.defaultdict(list)
+          for row in rows:
+              if (row.get("blockTime") or 0)<1767225600: continue
+              tx=detail(row["signature"])
+              for i in instructions(tx):
+                  p=i.get("parsed",{})
+                  if isinstance(p,dict) and p.get("type")=="transfer" and p["info"].get("destination")==FEE:
+                      senders[p["info"]["source"]].append(row["blockTime"])
+          balances=rpc("getMultipleAccounts",[list(senders),{"encoding":"base64","commitment":"finalized"}])["value"]
+          vals=[v["lamports"] if v else 0 for v in balances]
+          print("Direct receipt senders",len(vals),"with nonzero SOL",sum(x>0 for x in vals),"total current SOL",sum(vals)/1e9)
+          print("External sender balances are not established to be platform-controlled or collectible.")
+          counts=collections.Counter(); seen=set(); unknown=0
+          for addr, dates in senders.items():
+              hist=rpc("getSignaturesForAddress",[addr,{"limit":16,"commitment":"finalized"}])
+              for row in hist:
+                  if row["signature"] in seen or not row.get("blockTime") or not any(abs(row["blockTime"]-t)<=86400 for t in dates): continue
+                  seen.add(row["signature"])
+                  try:
+                      tx=detail(row["signature"])
+                      if not tx: unknown+=1; continue
+                      counts["confirmed_failed" if tx["meta"]["err"] else "confirmed_success"]+=1
+                      types=set()
+                      for i in instructions(tx):
+                          p=i.get("parsed",{})
+                          if isinstance(p,dict) and p.get("type"): types.add(p["type"])
+                      for t in ("initializeMint","initializeMint2","mintTo","mintToChecked","createAccount","createAccountWithSeed","closeAccount","transfer","transferChecked"):
+                          if t in types: counts[t]+=1
+                      logs=" ".join(tx["meta"].get("logMessages") or []).lower()
+                      for name,terms in {"dex_swap_log":["instruction: swap","instruction: buy","instruction: sell"],"pool_creation_log":["instruction: initializepool","instruction: createpool","instruction: initialize2"],"token_creation_log":["instruction: initializemint","instruction: mintto"]}.items():
+                          if any(t in logs for t in terms): counts[name]+=1
+                  except Exception: unknown+=1
+          print("Transactions reviewed near payment timestamps (limited recent history):",len(seen),"unavailable:",unknown)
+          print("Instruction/log evidence counts; transactions may have multiple categories:",dict(counts))
+          PY
