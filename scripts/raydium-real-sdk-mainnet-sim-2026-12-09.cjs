@@ -13,7 +13,7 @@ const PROGRAMS={AMM:'675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8',
 CLMM:'CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK',
 CPMM:'CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C'};
 const API='https://api-v3.raydium.io';
-const RPC='https://solana-rpc.publicnode.com';
+const RPC=process.env.RPC_URL||'https://solana-rpc.publicnode.com';
 const out={at:new Date().toISOString(),rpc:RPC,mainnet:true,method:'simulateTransaction',
 broadcastAttempts:0,signaturesVerified:false,accountsMutated:false,markets:[],wallet:null,cases:[]};
 function hash(s){return crypto.createHash('sha256').update(s).digest('hex').slice(0,12)}
@@ -24,8 +24,10 @@ async function getJson(url){const r=await fetch(url,{signal:AbortSignal.timeout(
  return r.json();}
 async function findPools(){
  let found=[];
- const urls=[API+'/pools/info/mint?mint1='+USDC+'&mint2='+WSOL+'&poolType=all&poolSortField=liquidity&sortType=desc&pageSize=100&page=1',
- API+'/pools/info/mint?mint1='+WSOL+'&mint2='+USDC+'&poolType=all&poolSortField=liquidity&sortType=desc&pageSize=100&page=1'];
+ const urls=[];
+ for(const [a,b] of [[USDC,WSOL],[WSOL,USDC]]){
+  for(let page=1;page<=4;page++)urls.push(API+'/pools/info/mint?mint1='+a+'&mint2='+b+'&poolType=all&poolSortField=liquidity&sortType=desc&pageSize=100&page='+page);
+ }
  for(const url of urls){try{const r=await getJson(url);const arr=r?.data?.data||[];
   if(Array.isArray(arr))found.push(...arr);
  }catch(e){log({stage:'api_pool_list_error',error:short(e)})}}
@@ -40,7 +42,7 @@ async function findPools(){
   const picks=good.filter(p=>types[p.type]===t).sort((a,b)=>(b.tvl||b.liquidity||0)-(a.tvl||a.liquidity||0));
   if(picks.length)unique.set(t,picks[0]);
  }
- log({stage:'pools',all:found.length,eligible:good.length,selected:[...unique.entries()].map(([type,p])=>({type,id:p.id,program:p.programId}))});
+ log({stage:'pools',all:found.length,eligible:good.length,byType:found.reduce((a,p)=>{a[p.type]=(a[p.type]||0)+1;return a},{}),selected:[...unique.entries()].map(([type,p])=>({type,id:p.id,program:p.programId}))});
  for(const [type,p] of unique)out.markets.push({type,pool:p.id,program:p.programId,mints:[p.mintA.address,p.mintB.address]});
  return unique;
 }
