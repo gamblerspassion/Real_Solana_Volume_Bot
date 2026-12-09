@@ -90,7 +90,9 @@ jobs:
           node -r ts-node/register ./wallet-dry-swap-guards.cjs
       - name: Install dashboard dependencies for API and wallet-recovery verification
         working-directory: target
-        run: npm ci --ignore-scripts --no-audit --no-fund
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node -e 'let s=require("@raydium-io/raydium-sdk-v2/package.json");if(s.version!=="0.2.88-alpha")throw Error("Dashboard SDK mismatch");console.log("DASHBOARD_LATEST_RAYDIUM_SDK_PASS "+s.version)'
       - name: Raydium swap SDK confirmation and no-double-retry receipt tests
         working-directory: target/src
         env:
