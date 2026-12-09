@@ -1,0 +1,46 @@
+name: Offline archive validation December 9
+on:
+  push:
+    branches: [diagnostics/public-endpoints-2026-12-08]
+    paths: [.github/workflows/offline-archive-validation-20261209.yml]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 4ab80dcd07ea14bc82d0f3941936652c9b1d3ffe
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Inspect synthetic archive integrity
+        run: |
+          node --experimental-strip-types --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import os from 'node:os';
+          import path from 'node:path';
+          import {backupWallets,readRecoveryFile} from './lib/wallet-recovery.ts';
+          const root=fs.mkdtempSync(path.join(os.tmpdir(),'synthetic-archive-'));
+          process.env.RECOVERY_DIR=root;
+          process.env.SESSION_ENCRYPTION_KEY='z'.repeat(64);
+          const sentinel='DUMMY-NON-WALLET-TEST-VALUE';
+          const record={sessionId:'fixture-session',userId:'fixture-user',lap:0,role:'admin',publicKey:'mock-address-not-a-wallet',privateKey:sentinel,tokenAddress:'mock-mint',createdAt:'2026-01-01T00:00:00Z'};
+          try {
+            backupWallets([record]);
+            const file=path.join(root,'fixture-user.csv');
+            const raw=fs.readFileSync(file,'utf8');
+            console.log('INVALID_CONFIG_SILENTLY_WRITES_UNENCRYPTED_FIXTURE',raw.includes(sentinel));
+            console.log('INVALID_CONFIG_RETURNED_AS_READABLE_RECORD',readRecoveryFile('fixture-user').length===1);
+            const line=raw.trimEnd().split('\n').at(-1);
+            fs.appendFileSync(file,'incomplete,damaged,row\n'+line.split(',').slice(0,7).join(',')+',\n');
+            const result=readRecoveryFile('fixture-user');
+            console.log('DAMAGED_SHORT_ROW_SILENTLY_OMITTED',result.length===2);
+            console.log('INCOMPLETE_TIMESTAMP_ROW_ACCEPTED',result.some(r=>r.createdAt===''));
+            console.log('NO_NETWORK_OR_WALLET_DATA_USED',true);
+          } finally {fs.rmSync(root,{recursive:true,force:true})}
+          JS
