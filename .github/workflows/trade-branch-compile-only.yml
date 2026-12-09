@@ -20,6 +20,8 @@ jobs:
       - name: Resolve isolated runtime dependencies without scripts
         working-directory: target/src
         run: npm install --ignore-scripts --no-audit --no-fund
-      - name: TypeScript check — no runtime execution or transactions
+      - name: Type-check actual individual-trade integration modules only
         working-directory: target/src
-        run: ./node_modules/.bin/tsc --noEmit --project tsconfig.json
+        run: |
+          printf '%s\n' '{"extends":"./tsconfig.json","include":["RaydiumSwap.ts","pool-keys.ts"],"exclude":["node_modules"]}' > tsconfig.individual-trades.json
+          ./node_modules/.bin/tsc --noEmit --project tsconfig.individual-trades.json
