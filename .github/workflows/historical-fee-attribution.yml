@@ -1,0 +1,80 @@
+name: Historical fee attribution by transaction evidence
+on:
+  push:
+    branches: [diagnostics/public-endpoints-2026-12-08]
+    paths: [.github/workflows/historical-fee-attribution.yml]
+permissions:
+  contents: read
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Classify prior and subsequent public ledger activity
+        run: |
+          python - <<'PY'
+          import json, urllib.request, time, datetime, collections
+          URL="https://api.mainnet-beta.solana.com"
+          FEE="5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s"
+          def rpc(method,params):
+              for i in range(3):
+                  time.sleep(1.05)
+                  try:
+                      req=urllib.request.Request(URL,data=json.dumps({"jsonrpc":"2.0","id":1,"method":method,"params":params}).encode(),headers={"Content-Type":"application/json"})
+                      with urllib.request.urlopen(req,timeout=20) as r: obj=json.load(r)
+                      if "error" in obj: raise RuntimeError(obj["error"])
+                      return obj["result"]
+                  except Exception:
+                      if i==2: raise
+                      time.sleep(4*(i+1))
+          cache={}
+          def detail(sig):
+              if sig not in cache: cache[sig]=rpc("getTransaction",[sig,{"encoding":"jsonParsed","maxSupportedTransactionVersion":0,"commitment":"finalized"}])
+              return cache[sig]
+          def instructions(tx):
+              return tx["transaction"]["message"]["instructions"]+[i for g in (tx["meta"].get("innerInstructions") or []) for i in g["instructions"]]
+          def transfers(tx):
+              return [p["info"] for i in instructions(tx) if isinstance((p:=i.get("parsed",{})),dict) and p.get("type")=="transfer" and "lamports" in p.get("info",{})]
+          rows=rpc("getSignaturesForAddress",[FEE,{"limit":1000,"commitment":"finalized"}])
+          receipts=[]
+          for row in rows:
+              if (row.get("blockTime") or 0)<1767225600: continue
+              tx=detail(row["signature"])
+              for p in transfers(tx):
+                  if p.get("destination")==FEE: receipts.append((row,p))
+          senders={p["source"] for r,p in receipts}
+          histories={}
+          for addr in sorted(senders):
+              try: histories[addr]=rpc("getSignaturesForAddress",[addr,{"limit":60,"commitment":"finalized"}])
+              except Exception as e: print("History unavailable",str(e))
+          for r,p in receipts:
+              addr=p["source"]; ts=r["blockTime"]; fee=p["lamports"]
+              pre_in=pre_out=post_out=0
+              mint=pool=swapok=swapfailed=0
+              examined=missing=0
+              hist=histories.get(addr,[])
+              for h in hist:
+                  dt=(h.get("blockTime") or 0)-ts
+                  if abs(dt)>1200 or h["signature"]==r["signature"]: continue
+                  try:
+                      tx=detail(h["signature"])
+                      if not tx: missing+=1; continue
+                      examined+=1
+                      ok=tx["meta"]["err"] is None
+                      if ok:
+                          for t in transfers(tx):
+                              if dt<=0 and t.get("destination")==addr: pre_in+=t["lamports"]
+                              if t.get("source")==addr and t.get("destination")!=FEE:
+                                  if dt<=0: pre_out+=t["lamports"]
+                                  else: post_out+=t["lamports"]
+                      types={i.get("parsed",{}).get("type") for i in instructions(tx) if isinstance(i.get("parsed",{}),dict)}
+                      logs=" ".join(tx["meta"].get("logMessages") or []).lower()
+                      if ok and types & {"initializeMint","initializeMint2","mintTo","mintToChecked"}: mint+=1
+                      if ok and any(s in logs for s in ["instruction: initializepool","instruction: createpool","instruction: initialize2"]): pool+=1
+                      if any(s in logs for s in ["instruction: swap","instruction: buy","instruction: sell"]):
+                          if ok: swapok+=1
+                          else: swapfailed+=1
+                  except Exception: missing+=1
+              print(datetime.datetime.fromtimestamp(ts,datetime.timezone.utc).isoformat(), "receipt",r["signature"][:12],"fee_lamports",fee,"nearby_tx",examined,"missing",missing,"inbound_before_lamports",pre_in,"outbound_before_excluding_fee_lamports",pre_out,"outbound_after_excluding_fee_lamports",post_out,"mint_evidence",mint,"pool_evidence",pool,"successful_swap_log_evidence",swapok,"failed_swap_log_evidence",swapfailed)
+          print("Window: 20 minutes either side, up to 60 most recent signatures per direct payer; only direct-payer activity, not proof of application origin.")
+          PY
