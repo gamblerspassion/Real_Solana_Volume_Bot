@@ -10,6 +10,9 @@ process.env.SESSION_ENCRYPTION_KEY='f'.repeat(64);
 const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {Connection,Keypair,LAMPORTS_PER_SOL}=require('@solana/web3.js');
 const spl=require('@solana/spl-token');
+const tokenProgramLabel=process.env.CUSTODY_TEST_TOKEN_PROGRAM || 'classic';
+if(!['classic','2022'].includes(tokenProgramLabel))throw Error('Unsupported test token program');
+const tokenProgram=tokenProgramLabel==='2022'?spl.TOKEN_2022_PROGRAM_ID:spl.TOKEN_PROGRAM_ID;
 const Wallet=require('./wallet.ts').default;
 const {distributeSol,distributeTokens}=require('./utility.ts');
 const {swapConfig}=require('./swapConfig.ts');
@@ -43,10 +46,10 @@ async function confirmAirdrop(wallet){
  if(!funded)return;
  swapConfig.PLATFORM_FEE_BPS=0;swapConfig.DIST_JITTER_PERCENT=0;
  const mintKey=Keypair.generate();
- const mint=await spl.createMint(connection,admin.keypair,admin.keypair.publicKey,null,6,mintKey,undefined,spl.TOKEN_PROGRAM_ID);
- const adminToken=await spl.getOrCreateAssociatedTokenAccount(connection,admin.keypair,mint,admin.keypair.publicKey);
- await spl.mintTo(connection,admin.keypair,mint,adminToken.address,admin.keypair,200000000n);
- const sourceBefore=(await spl.getAccount(connection,adminToken.address)).amount;
+ const mint=await spl.createMint(connection,admin.keypair,admin.keypair.publicKey,null,6,mintKey,undefined,tokenProgram);
+ const adminToken=await spl.getOrCreateAssociatedTokenAccount(connection,admin.keypair,mint,admin.keypair.publicKey,false,undefined,undefined,tokenProgram);
+ await spl.mintTo(connection,admin.keypair,mint,adminToken.address,admin.keypair,200000000n,[],undefined,tokenProgram);
+ const sourceBefore=(await spl.getAccount(connection,adminToken.address,undefined,tokenProgram)).amount;
  assert.equal(sourceBefore,200000000n);
  const fundedWallets=await distributeSol(admin,wallets,.04,connection);
  assert.equal(fundedWallets.successWallets.length,2,'both test wallets must receive SOL');
@@ -54,8 +57,19 @@ async function confirmAirdrop(wallet){
  assert(fundingBalances.every(v=>v>=19000000));
  await distributeTokens(admin,admin.keypair.publicKey,wallets,mint,200,6,connection);
  for(const w of wallets){
-   const ata=await spl.getAssociatedTokenAddress(mint,w.keypair.publicKey);
-   assert.equal((await spl.getAccount(connection,ata)).amount,100000000n);
+   const ata=await spl.getAssociatedTokenAddress(mint,w.keypair.publicKey,false,tokenProgram);
+   assert.equal((await spl.getAccount(connection,ata,undefined,tokenProgram)).amount,100000000n);
+ }
+ // Real multi-account on-chain test: move 25 tokens from a recipient ATA to
+ // a SECOND separate token account, which the collector must discover and drain.
+ let secondAccount=null;
+ if(process.env.CUSTODY_TEST_SECOND_ACCOUNT==='true'){
+   const w=wallets[0];
+   const ata=await spl.getAssociatedTokenAddress(mint,w.keypair.publicKey,false,tokenProgram);
+   secondAccount=await spl.createAccount(connection,w.keypair,mint,w.keypair.publicKey,Keypair.generate(),undefined,tokenProgram);
+   await spl.transferChecked(connection,w.keypair,ata,mint,secondAccount,w.keypair,25000000n,6,[],undefined,tokenProgram);
+   assert.equal((await spl.getAccount(connection,ata,undefined,tokenProgram)).amount,75000000n);
+   assert.equal((await spl.getAccount(connection,secondAccount,undefined,tokenProgram)).amount,25000000n);
  }
  const src=fs.readFileSync('./dynamicTrade.ts','utf8');
  const mark='async function collectSolAndTokensFromTradingWallets(';
@@ -64,17 +78,18 @@ async function confirmAirdrop(wallet){
  let collect;try{collect=require('./'+tmp).collectSolAndTokensFromTradingWallets}finally{fs.unlinkSync(tmp)}
  const result=await collect(admin,wallets,mint.toBase58(),connection);
  assert.deepEqual(result,{tokenTransfersCompleted:true,solTransfersCompleted:true});
- const adminAfter=(await spl.getAccount(connection,adminToken.address)).amount;
+ const adminAfter=(await spl.getAccount(connection,adminToken.address,undefined,tokenProgram)).amount;
  assert.equal(adminAfter,200000000n);
  for(const w of wallets){
-   const ata=await spl.getAssociatedTokenAddress(mint,w.keypair.publicKey);
-   assert.equal((await spl.getAccount(connection,ata)).amount,0n);
+   const ata=await spl.getAssociatedTokenAddress(mint,w.keypair.publicKey,false,tokenProgram);
+   assert.equal((await spl.getAccount(connection,ata,undefined,tokenProgram)).amount,0n);
    const lam=await connection.getBalance(w.keypair.publicKey);
    assert(lam>=0&&lam<=1500000,'SOL should be collected except fee reserve');
  }
+ if(secondAccount){assert.equal((await spl.getAccount(connection,secondAccount,undefined,tokenProgram)).amount,0n)}
  const {listCustodyJournal}=require('./custodyJournal.ts');
  const journal=listCustodyJournal();
  assert(journal.length>=8);
  assert(journal.every(e=>e.state==='confirmed'));
- console.log((network==='local'?'LOCAL_VALIDATOR_ONCHAIN_CUSTODY_PASS':'DEVNET_ONCHAIN_CUSTODY_PASS')+' '+JSON.stringify({network,wallets:2,mintDecimals:6,distributedBaseUnits:'200000000',recoveredBaseUnits:adminAfter.toString(),custodyReceipts:journal.length,confirmedAll:true,trades:0,mainnetTransfers:0,realMainnetFunds:0}));
+ console.log((network==='local'?'LOCAL_VALIDATOR_ONCHAIN_CUSTODY_PASS':'DEVNET_ONCHAIN_CUSTODY_PASS')+' '+JSON.stringify({network,tokenProgram:tokenProgramLabel,extraTokenAccounts:secondAccount?1:0,wallets:2,mintDecimals:6,distributedBaseUnits:'200000000',recoveredBaseUnits:adminAfter.toString(),custodyReceipts:journal.length,confirmedAll:true,trades:0,mainnetTransfers:0,realMainnetFunds:0}));
 })().catch(e=>{console.error((network==='local'?'LOCAL_VALIDATOR_ONCHAIN_CUSTODY_FAILED':'DEVNET_ONCHAIN_CUSTODY_FAILED'),e.stack||e);process.exitCode=1}).finally(()=>{fs.rmSync(dir,{recursive:true,force:true})});
