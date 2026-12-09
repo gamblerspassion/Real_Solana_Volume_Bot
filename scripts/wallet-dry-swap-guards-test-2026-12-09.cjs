@@ -15,6 +15,13 @@ const {Keypair}=require('@solana/web3.js');
  try{await swap.swap('sell',20,mint,{},'AMM',0.05)}catch(e){assert(e.message.includes('Insufficient simulated tokens'));failedSells++}
  assert.equal(getSimSolBalance(wallet),0.1);assert.equal(getSimTokenBalance(wallet,mint),10);
  assert.equal(failedBuys,1);assert.equal(failedSells,1);
+ const cfg=require('./swapConfig.ts').swapConfig;
+ const initialPrice=cfg.SIM_TOKEN_PRICE_SOL;
+ cfg.SIM_TOKEN_PRICE_SOL=0;
+ let invalidPriceRejected=false;
+ try{await swap.swap('buy',.01,mint,{},'AMM',.05)}catch(e){invalidPriceRejected=e.message.includes('Invalid dry-run token price')}
+ cfg.SIM_TOKEN_PRICE_SOL=initialPrice;
+ assert(invalidPriceRejected);assert.equal(getSimSolBalance(wallet),0.1);
  const buy=await swap.swap('buy',.01,mint,{},'AMM',.05);assert(buy.startsWith('DRY'));
  assert(Math.abs(getSimSolBalance(wallet)-.09)<1e-10);
  const prior=getSimTokenBalance(wallet,mint);
