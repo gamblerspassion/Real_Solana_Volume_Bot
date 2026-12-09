@@ -27,6 +27,13 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('nod
  assert(signal.includes('requestShutdown()'));assert(!signal.includes('process.exit('));
  assert(runner.indexOf('await dynamicTrade(')<runner.lastIndexOf('await sellAllTokens()'));
  console.log('SESSION_STOP_CODE_PASS '+JSON.stringify({signalRequestsRecovery:true,noImmediateExit:true,sellAllAfterCollect:true}));
+ const manager=fs.readFileSync('../lib/session-manager.ts','utf8');
+ const statuses=fs.readFileSync('../lib/types.ts','utf8');
+ assert(manager.includes("live.status = 'stopping'"));
+ assert(manager.includes('No active trading process to collect funds'));
+ assert(manager.includes("live.status === 'stopping'"));
+ assert(statuses.includes("'stopping'"));
+ console.log('DASHBOARD_STOP_STATUS_PASS '+JSON.stringify({pendingStatusTracked:true,missingProcessNotCompleted:true}));
 
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'custody-backup-'));
  const oldKey=process.env.SESSION_ENCRYPTION_KEY,oldNode=process.env.NODE_ENV,oldDir=process.env.RECOVERY_DIR;
