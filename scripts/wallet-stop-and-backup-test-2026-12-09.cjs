@@ -9,7 +9,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('nod
  const marker='let activeTradingTasks: Promise<void>[] = [];';
  assert(src.includes(marker),'trading tasks must be tracked');
  const tmp='startTrading.wallet-drain-audit-tmp.ts';
- fs.writeFileSync(tmp,src.replace(marker,marker+'\nexport function _testSetWalletTasks(tasks: Promise<void>[]) {activeTradingTasks=tasks;}'));
+ fs.writeFileSync(tmp,src.replace(marker,marker+'\nexport function _testSetWalletTasks(tasks: Promise<void>[]) {trackTradingTasks(tasks, {value:true});}'));
  let mod;try{mod=require('./'+tmp)}finally{fs.unlinkSync(tmp)}
  let finish;const task=new Promise(resolve=>{finish=resolve});
  mod._testSetWalletTasks([task]);
