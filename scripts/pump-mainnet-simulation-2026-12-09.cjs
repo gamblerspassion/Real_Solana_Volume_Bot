@@ -1,0 +1,253 @@
+'use strict';
+// MAINNET NON-BROADCAST DIAGNOSTIC. Explicitly contains no sendTransaction,
+// sendRawTransaction, Jito relay, or wallet-funding operation.
+// Uses public holder state ONLY for hypothetical simulation with sigVerify=false.
+const crypto=require('node:crypto');
+const fs=require('node:fs');
+const {Connection,PublicKey,Keypair,VersionedTransaction,SystemProgram}=require('@solana/web3.js');
+const {getAssociatedTokenAddressSync}=require('@solana/spl-token');
+const bs58=require('bs58');
+const {verifySolQuotedPumpMarket}=require('./pumpMarketValidation.ts');
+const RaydiumSwap=require('./RaydiumSwap.ts').default;
+const WSOL='So11111111111111111111111111111111111111112';
+const PUMP='6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P';
+const AMM='pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA';
+const RPCS=['https://solana-rpc.publicnode.com','https://api.mainnet-beta.solana.com'];
+const CANDIDATES={
+  curve:[
+    {mint:'3xZSxnNt5Dmw4aRtV7VNgxWoyDnnfmgukMMMKehapump',pool:'45rhk1DoTgDJGxppcnMReDSwaNojnuP5Pn5SwPf8hDM3'},
+    {mint:'4qVQGS7ebgknk1KuJi7RW9Fdtm1UKVUv54a63Uyvpump',pool:'HqPnjsw3reCfVQaqT7J1QmY94PML4r2hKZL9nTSkAvj3'},
+    {mint:'BHxRieQC68b8WxAWLuXRhieDhpq184cBx9U4xKmFpump',pool:'BC1kHo4g41Bheh6CvocBduUXws97FxhxcxvvaTKz3mbv'},
+    {mint:'J3XkUfhpo2e6geMffWyF3uXmhb3zxiwb2ZJsidsipump',pool:'FgTrbmkPZ7g43cGYgi956r2os51NtMhnn85h4g5vPc8B'}],
+  amm:[
+    {mint:'HLXa8TgMpY2Q3FCHDRHuYteAgF12H2aeSeweSr72pump',pool:'8J8PNi7n269rFdxzyWzKDqgdT24tfrz38LBU38okTwWQ'},
+    {mint:'h649hRTwuLGWh68BzEq8EZqburVdLoiX8ckRcV3pump',pool:'J7SLUMCEDcFBZiXsJs2LzxNMhsW7Na4ywKEVLqyVhqvi'},
+    {mint:'6kMqYEJd6wHjFer63KU27eEHpcZFbBYFrYAnmHCzNUXK',pool:'FBv49QbKSuHxQ1oAsM6eXepgr476usU9khyAbPStRYZo'},
+    {mint:'41i4VAi7yGKSsX7vt3hTHtVDLgzAF1vgS46RoEBrJXmM',pool:'CUN81jnuffrBTwAjV1Za3t88pKLKVDhrbEkiSjbJwQxD'}]
+};
+const summary={at:new Date().toISOString(),source:'fix/pump-trade-validation-2026-12-09',
+  mainnet:true,method:'simulateTransaction',sigVerify:false,replaceRecentBlockhash:true,
+  broadcastAttempts:0,markets:[],cases:[]};
+function emit(obj){console.log('TEST_RESULT '+JSON.stringify(obj));}
+function hash(s){return crypto.createHash('sha256').update(s).digest('hex').slice(0,14);}
+function keyOf(address){return new PublicKey(address);}
+function shorten(str){return String(str).slice(0,170);}
+async function getJSON(url){
+  const res=await fetch(url,{signal:AbortSignal.timeout(20000),headers:{'User-Agent':'read-only-solana-mainnet-simulator/1.0','Accept':'application/json'}});
+  if(!res.ok)throw Error('GET '+url.split('?')[0]+' HTTP '+res.status);
+  return res.json();
+}
+async function rpcCall(method,params){
+  let last;
+  for(const url of RPCS){
+    try{
+      const response=await fetch(url,{method:'POST',
+        headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(24000),
+        body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});
+      if(!response.ok)throw Error('HTTP '+response.status);
+      const j=await response.json();
+      if(j.error)throw Error(JSON.stringify(j.error).slice(0,250));
+      return {url,result:j.result};
+    }catch(e){last=e}
+  }
+  throw last||Error('RPC unavailable');
+}
+async function pickRPC(){
+  for(const url of RPCS){
+    try{
+      const conn=new Connection(url,{commitment:'confirmed',confirmTransactionInitialTimeout:15000});
+      const v=await conn.getLatestBlockhash('confirmed');
+      console.log('RPC_READY '+JSON.stringify({endpoint:url,blockhash:v.blockhash.slice(0,7)}));
+      return conn;
+    }catch(e){console.log('RPC_PROBE_ERROR '+url+' '+shorten(e.message))}
+  }
+  throw Error('Mainnet RPC unavailable');
+}
+async function dynamicCandidates(){
+  const mints=[];
+  for(const path of ['/token-profiles/latest/v1','/token-boosts/latest/v1','/token-boosts/top/v1']){
+    try{
+      const profiles=await getJSON('https://api.dexscreener.com'+path);
+      for(const p of profiles)if(p.chainId==='solana'&&p.tokenAddress&&!mints.includes(p.tokenAddress))mints.push(p.tokenAddress);
+    }catch(e){console.log('FEED_ERROR '+shorten(e.message))}
+  }
+  for(let i=0;i<Math.min(mints.length,90);i+=25){
+    try{
+      const pairs=await getJSON('https://api.dexscreener.com/tokens/v1/solana/'+mints.slice(i,i+25).join(','));
+      if(!Array.isArray(pairs))continue;
+      for(const p of pairs){
+        if(p.chainId!=='solana'||p.quoteToken?.address!==WSOL||!p.pairAddress)continue;
+        const dex=String(p.dexId||'').toLowerCase();
+        const venue=dex==='pumpfun'?'curve':(dex==='pumpswap'||dex==='pump-amm')?'amm':null;
+        if(!venue)continue;
+        const mint=p.baseToken?.address;
+        if(!mint||CANDIDATES[venue].some(c=>c.mint===mint&&c.pool===p.pairAddress))continue;
+        CANDIDATES[venue].push({mint,pool:p.pairAddress});
+      }
+    }catch(e){console.log('PAIR_FEED_ERROR '+shorten(e.message))}
+  }
+}
+async function selectMarket(conn,venue){
+  const dexId=venue==='curve'?'pumpfun':'pumpswap';
+  const errors=[];
+  for(const c of CANDIDATES[venue]){
+    try{
+      const info={type:'PumpSwap',mint:c.mint,dexId,pairAddress:c.pool};
+      const verified=await verifySolQuotedPumpMarket(conn,c.mint,info);
+      if(verified!==(venue==='curve'?'bonding-curve':'pump-amm'))throw Error('unexpected venue '+verified);
+      const result={venue,mint:c.mint,pool:c.pool,verified,info};
+      summary.markets.push({venue,mint:c.mint,pool:c.pool,validated:true});
+      emit({stage:'market',venue,status:'validated',mint:c.mint,pool:c.pool});
+      return result;
+    }catch(e){errors.push({mint:c.mint,error:shorten(e.message)})}
+  }
+  emit({stage:'market',venue,status:'no_valid_market',failures:errors.slice(0,12)});
+  summary.markets.push({venue,validated:false,failures:errors.slice(0,12)});
+  return null;
+}
+// Select a public on-chain token holder's System-owned account. This address
+// is hypothetical for simulateTransaction only; no authorization or signing
+// on their behalf occurs.
+async function selectSimulationWallet(conn,mint){
+  try{
+    const tokenMint=keyOf(mint);
+    const mintAccount=await conn.getAccountInfo(tokenMint,'confirmed');
+    if(!mintAccount)throw Error('mint account missing');
+    const largest=await conn.getTokenLargestAccounts(tokenMint,'confirmed');
+    const list=largest.value.filter(x=>Number(x.uiAmount||0)>500).slice(0,20);
+    if(!list.length)throw Error('no token holders with sufficient balance');
+    const tokenAccounts=await conn.getMultipleAccountsInfo(list.map(x=>x.address),'confirmed');
+    const groups=[];
+    for(let i=0;i<list.length;i++){
+      const account=tokenAccounts[i];
+      if(!account||account.data.length<165)continue;
+      const owner=new PublicKey(account.data.subarray(32,64));
+      if(!PublicKey.isOnCurve(owner.toBuffer()))continue;
+      const expectedAta=getAssociatedTokenAddressSync(tokenMint,owner,false,mintAccount.owner);
+      if(!expectedAta.equals(list[i].address))continue;
+      groups.push({owner,tokenAmount:Number(list[i].uiAmount||0),source:list[i].address});
+    }
+    if(!groups.length)throw Error('no conventional wallet-associated token holder');
+    const walletAccounts=await conn.getMultipleAccountsInfo(groups.map(g=>g.owner),'confirmed');
+    const eligible=groups.map((g,i)=>({...g,
+      solLamports:walletAccounts[i]?.lamports||0,
+      systemOwned:!!walletAccounts[i]?.owner.equals(SystemProgram.programId)&&walletAccounts[i]?.data.length===0
+    })).filter(x=>x.systemOwned&&x.solLamports>=20000000);
+    eligible.sort((a,b)=>b.solLamports-a.solLamports);
+    if(!eligible.length)throw Error('no funded token-holding conventional wallet among top accounts');
+    const holder=eligible[0];
+    emit({stage:'simulation_wallet',mint,selected:'funded_public_holder',publicKeyHash:hash(holder.owner.toBase58()),sol:holder.solLamports/1e9,token:holder.tokenAmount});
+    return holder;
+  }catch(e){
+    emit({stage:'simulation_wallet',mint,selected:'none',error:shorten(e.message)});
+    return null;
+  }
+}
+async function requestUnsignedTx({publicKey,mint,action,amount}){
+  // This is the *Local* transaction builder. It RETURNS UNSIGNED BYTES;
+  // unlike /api/trade (Lightning) it does not submit a trade.
+  const requestBody={publicKey,action,mint,amount:String(amount),
+    denominatedInSol:action==='buy'?'true':'false',slippage:5,
+    priorityFee:0.00005,pool:'auto'};
+  const response=await fetch('https://pumpportal.fun/api/trade-local',{method:'POST',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify(requestBody),
+    signal:AbortSignal.timeout(16000)});
+  const bytes=Buffer.from(await response.arrayBuffer());
+  if(!response.ok)throw Error('PumpPortal LOCAL HTTP '+response.status+' '+shorten(bytes.toString('utf8')));
+  const tx=VersionedTransaction.deserialize(bytes);
+  if(tx.message.header.numRequiredSignatures!==1||
+    !tx.message.staticAccountKeys[0].equals(keyOf(publicKey))){
+    throw Error('PUMPPORTAL_ENVELOPE_INVALID: unexpected signer/fee payer');
+  }
+  return {tx,bytes,body:requestBody};
+}
+async function simulate(tx){
+  const bytes=Buffer.from(tx.serialize());
+  return rpcCall('simulateTransaction',[bytes.toString('base64'),{
+    encoding:'base64',commitment:'confirmed',sigVerify:false,
+    replaceRecentBlockhash:true,innerInstructions:false
+  }]);
+}
+function compactLogs(logs){
+  return (logs||[]).filter(s=>/Instruction:|Error|failed|Program log:|compute units|success|AnchorError/.test(s)).slice(-14).map(x=>x.slice(0,230));
+}
+async function checkRepoBuilder(conn,market,action){
+  const testKeypair=Keypair.generate(); // ephemeral; never printed nor funded
+  const trader=new RaydiumSwap(conn.rpcEndpoint,bs58.encode(testKeypair.secretKey));
+  trader.connection=conn;
+  const obj={stage:'repo_builder',venue:market.venue,action,mint:market.mint,attempted:true,submitted:false};
+  try{
+    const amount=action==='buy'?0.001:100;
+    const tx=await trader.buildTx(action,amount,market.mint,market.info,'PumpSwap',.05);
+    obj.status='returned_signed_sdk_transaction';
+    obj.validSigner=tx.message.staticAccountKeys[0].equals(testKeypair.publicKey);
+    obj.bytes=tx.serialize().length;
+    obj.programs=tx.message.compiledInstructions.map(i=>tx.message.staticAccountKeys[i.programIdIndex]?.toBase58()||'LOOKUP').slice(0,18);
+    if(!obj.validSigner)throw Error('wrong signer');
+  }catch(e){obj.status='failed';obj.error=shorten(e.message)}
+  emit(obj);
+  return obj;
+}
+async function runCase(conn,market,action,holder){
+  const result={stage:'mainnet_simulation',venue:market.venue,action,mint:market.mint,pool:market.pool,
+    builder:'not_started',simulation:'not_started',sigVerify:false,replaceRecentBlockhash:true,
+    submitted:false};
+  try{
+    const pubkey=holder?holder.owner.toBase58():Keypair.generate().publicKey.toBase58();
+    result.walletSource=holder?'public_holder':'ephemeral_unfunded';
+    result.publicKeyHash=hash(pubkey);
+    const amount=action==='buy'?0.001:(holder?Math.max(1,Math.min(1000,Math.floor(holder.tokenAmount*.0001))):100);
+    const payload=await requestUnsignedTx({publicKey:pubkey,mint:market.mint,action,amount});
+    result.builder='valid_versioned_transaction';
+    result.transactionBytes=payload.bytes.length;
+    result.txHash=hash(payload.bytes.toString('base64'));
+    result.instructionPrograms=payload.tx.message.compiledInstructions.map(i=>
+      payload.tx.message.staticAccountKeys[i.programIdIndex]?.toBase58()||'ADDRESS_LOOKUP').slice(0,22);
+    const expected=market.venue==='curve'?PUMP:AMM;
+    result.directExpectedProgram=result.instructionPrograms.includes(expected);
+    const simulation=await simulate(payload.tx);
+    result.simulation='completed';
+    result.slot=simulation.result.context.slot;
+    result.rpcHost=new URL(simulation.url).host;
+    result.err=simulation.result.value.err;
+    result.units=simulation.result.value.unitsConsumed??null;
+    result.programLogs=compactLogs(simulation.result.value.logs);
+    result.programReached=result.programLogs.some(x=>x.includes(expected));
+    result.accepted=result.err===null;
+  }catch(e){
+    result.error=shorten(e.message);
+    result.simulation=result.builder==='valid_versioned_transaction'?'rpc_or_validation_error':'not_performed';
+    if(result.builder==='not_started')result.builder='failed';
+  }
+  summary.cases.push(result);
+  emit(result);
+}
+async function main(){
+  const conn=await pickRPC();
+  await dynamicCandidates();
+  const markets={curve:await selectMarket(conn,'curve'),amm:await selectMarket(conn,'amm')};
+  for(const venue of ['curve','amm']){
+    const market=markets[venue];
+    if(!market){
+      for(const action of ['buy','sell']){
+        const r={stage:'mainnet_simulation',venue,action,builder:'blocked_no_valid_market',simulation:'not_performed',submitted:false};
+        summary.cases.push(r);emit(r);
+      }
+      continue;
+    }
+    const holder=await selectSimulationWallet(conn,market.mint);
+    for(const action of ['buy','sell']){
+      await checkRepoBuilder(conn,market,action);
+      await runCase(conn,market,action,holder);
+    }
+  }
+  const results=summary.cases;
+  summary.counts={intendedCases:4,providerBytes:results.filter(x=>x.builder==='valid_versioned_transaction').length,
+    rpcSimulations:results.filter(x=>x.simulation==='completed').length,
+    simulationSuccess:results.filter(x=>x.accepted===true).length,
+    programReached:results.filter(x=>x.programReached).length,
+    broadcasts:0};
+  fs.writeFileSync('pump-mainnet-simulation-summary.json',JSON.stringify(summary,null,2));
+  console.log('FINAL_SUMMARY '+JSON.stringify(summary.counts));
+}
+main().catch(e=>{emit({stage:'fatal',error:shorten(e.stack||e)});process.exitCode=1});
