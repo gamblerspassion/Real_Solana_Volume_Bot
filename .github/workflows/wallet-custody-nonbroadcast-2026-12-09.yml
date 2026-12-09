@@ -35,6 +35,11 @@ jobs:
         run: |
           printf '%s\n' '{"extends":"./tsconfig.json","include":["utility.ts","dynamicTrade.ts","coldSweep.ts","RaydiumSwap.ts","walletTokenCustody.ts","custodySettlement.ts","custodyJournal.ts","sessionRunner.ts"],"exclude":["node_modules"]}' > tsconfig.wallet-custody.json
           ./node_modules/.bin/tsc --noEmit --project tsconfig.wallet-custody.json
+      - name: Full production bot TypeScript compilation on Raydium 0.2.88
+        working-directory: target/src
+        run: |
+          ./node_modules/.bin/tsc --noEmit --project tsconfig.json
+          echo BOT_FULL_TYPESCRIPT_PASS
       - name: Verify collection outcome on token RPC outage with zero broadcasts
         working-directory: target/src
         env:
