@@ -1,0 +1,31 @@
+name: Generate root dashboard Raydium 0.2.88 exact package lock
+on:
+  push:
+    branches: [diagnostics/wallet-custody-audit-2026-12-09]
+    paths: [.github/workflows/raydium-root-lockfile-2026-12-09.yml]
+permissions:
+  contents: read
+jobs:
+  generate-root-lock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '20'}
+      - name: Retrieve user draft repo exact migration revision
+        run: |
+          git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
+          git -C target rev-parse HEAD
+      - name: Clean root dependency install and generate verified lock payload
+        working-directory: target
+        env:
+          DRY_RUN: 'true'
+          RPC_URL: https://offline.invalid
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund
+          node -e 'const p=require("./package.json"),l=require("./package-lock.json");if(p.dependencies["@raydium-io/raydium-sdk-v2"]!=="0.2.88-alpha"||l.packages["node_modules/@raydium-io/raydium-sdk-v2"].version!=="0.2.88-alpha")throw Error("Root SDK package lock mismatch");console.log("ROOT_RAYDIUM_LATEST_CLEAN_INSTALL_PASS")'
+          npx tsc --noEmit --project tsconfig.json
+          echo 'ROOT_DASHBOARD_TYPESCRIPT_PASS'
+          node -e 'const fs=require("fs"),crypto=require("crypto");const d=fs.readFileSync("package-lock.json");console.log("ROOTLOCK64_METADATA="+JSON.stringify({bytes:d.length,sha256:crypto.createHash("sha256").update(d).digest("hex")}));const v=d.toString("base64");for(let i=0;i<v.length;i+=2400)console.log("ROOTLOCK64_CHUNK="+v.slice(i,i+2400));console.log("ROOTLOCK64_COMPLETE")'
