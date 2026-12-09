@@ -54,6 +54,11 @@ jobs:
         env:
           OFFLINE_LIFECYCLE_CASE: storage_failure
         run: node -r ts-node/register ./wallet-session-multilap-no-sol.cjs
+      - name: Collected SOL below minimum keeps tokens with admin; no unfunded next cycle
+        working-directory: target/src
+        env:
+          OFFLINE_LIFECYCLE_CASE: low_collected_sol
+        run: node -r ts-node/register ./wallet-session-multilap-no-sol.cjs
       - name: Offline Jito safety gate refuses bundle/network operations
         working-directory: target/src
         env:
