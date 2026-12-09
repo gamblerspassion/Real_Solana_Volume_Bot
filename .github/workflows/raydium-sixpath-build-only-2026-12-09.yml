@@ -1,7 +1,7 @@
 name: Raydium six-route no-broadcast build tests
 on:
   push:
-    branches: [diagnostics/raydium-swap-nonbroadcast-2026-12-09]
+    branches: [diagnostics/wallet-custody-audit-2026-12-09]
 permissions:
   contents: read
 jobs:
@@ -19,7 +19,9 @@ jobs:
           git -C target rev-parse HEAD
       - name: Install SDK dependencies without lifecycle scripts
         working-directory: target/src
-        run: npm install --ignore-scripts --no-audit --no-fund
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node -e 'let s=require("@raydium-io/raydium-sdk-v2/package.json");if(s.version!=="0.2.88-alpha")throw Error("Wrong SDK");console.log("NEW_RAYDIUM_SDK_VERSION_PASS "+s.version)'
       - name: Compile all three trading modules
         working-directory: target/src
         run: |
