@@ -31,7 +31,7 @@ jobs:
       - name: Compile wallet custody and collector modules
         working-directory: target/src
         run: |
-          printf '%s\n' '{"extends":"./tsconfig.json","include":["utility.ts","dynamicTrade.ts","coldSweep.ts","RaydiumSwap.ts","walletTokenCustody.ts","custodySettlement.ts","sessionRunner.ts"],"exclude":["node_modules"]}' > tsconfig.wallet-custody.json
+          printf '%s\n' '{"extends":"./tsconfig.json","include":["utility.ts","dynamicTrade.ts","coldSweep.ts","RaydiumSwap.ts","walletTokenCustody.ts","custodySettlement.ts","custodyJournal.ts","sessionRunner.ts"],"exclude":["node_modules"]}' > tsconfig.wallet-custody.json
           ./node_modules/.bin/tsc --noEmit --project tsconfig.wallet-custody.json
       - name: Verify collection outcome on token RPC outage with zero broadcasts
         working-directory: target/src
@@ -84,6 +84,22 @@ jobs:
       - name: Install dashboard dependencies for API and wallet-recovery verification
         working-directory: target
         run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Raydium swap SDK confirmation and no-double-retry receipt tests
+        working-directory: target/src
+        env:
+          RPC_URL: https://offline.invalid
+          DRY_RUN: 'true'
+        run: |
+          cp ../../scripts/custody-swap-receipts-audit-2026-12-09.cjs ./custody-swap-receipts-audit.cjs
+          node -r ts-node/register ./custody-swap-receipts-audit.cjs
+      - name: Custody transfer crash journal and restart signature reconciliation
+        working-directory: target/src
+        env:
+          RPC_URL: https://offline.invalid
+          DRY_RUN: 'false'
+        run: |
+          cp ../../scripts/custody-journal-crash-audit-2026-12-09.cjs ./custody-journal-crash-audit.cjs
+          node -r ts-node/register ./custody-journal-crash-audit.cjs
       - name: Dashboard TypeScript compilation
         working-directory: target
         run: ./node_modules/.bin/tsc --noEmit --project tsconfig.json
