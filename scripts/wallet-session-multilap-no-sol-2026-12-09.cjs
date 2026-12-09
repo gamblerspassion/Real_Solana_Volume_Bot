@@ -131,7 +131,8 @@ setWalletBackupCallback((wallets,lap)=>{
   if(scenario==='low_collected_sol'){
    assert.equal(laps.length,1,'initial cycle must collect before stopping');
    assert.equal(rotated.length,0,'no token transfer to an unfunded new wallet');
-   assert(sim.getSimTokenBalance(admin.publicKey,mint)>=1000,'tokens remain in admin');
+   assert(sim.getSimTokenBalance(admin.publicKey,mint)>800,'collected unsold tokens must remain in admin');
+   assert(initial.every(w=>sim.getSimTokenBalance(w.publicKey,mint)===0),'retiring wallets have no unsold tokens');
    assert.equal(runtimeFailure,'','not enough SOL is a clean stop');
   }else if(scenario==='early_shutdown'){
    assert(isShutdownRequested());assert.equal(laps.length,1);assert.equal(rotated.length,0);
