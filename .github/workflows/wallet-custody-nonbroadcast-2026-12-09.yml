@@ -57,6 +57,22 @@ jobs:
         run: |
           cp ../../scripts/wallet-distributor-multisource-test-2026-12-09.cjs ./wallet-distributor-multisource.cjs
           node -r ts-node/register ./wallet-distributor-multisource.cjs
+      - name: Actual collector recovers multiple token accounts in offline RPC
+        working-directory: target/src
+        env:
+          RPC_URL: https://offline.invalid
+          DRY_RUN: 'false'
+        run: |
+          cp ../../scripts/wallet-collector-multiaccount-test-2026-12-09.cjs ./wallet-collector-multiaccount.cjs
+          node -r ts-node/register ./wallet-collector-multiaccount.cjs
+      - name: Verify stop-and-collect join, shutdown and encrypted backup persistence
+        working-directory: target/src
+        env:
+          RPC_URL: https://offline.invalid
+          DRY_RUN: 'true'
+        run: |
+          cp ../../scripts/wallet-stop-and-backup-test-2026-12-09.cjs ./wallet-stop-and-backup.cjs
+          node -r ts-node/register ./wallet-stop-and-backup.cjs
       - name: Error propagation tests against actual distribution function
         working-directory: target/src
         env:
