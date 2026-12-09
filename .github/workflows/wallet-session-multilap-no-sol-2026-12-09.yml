@@ -59,6 +59,11 @@ jobs:
         env:
           OFFLINE_LIFECYCLE_CASE: low_collected_sol
         run: node -r ts-node/register ./wallet-session-multilap-no-sol.cjs
+      - name: Partial SOL payout stops next round while all wallet keys remain recoverable
+        working-directory: target/src
+        env:
+          OFFLINE_LIFECYCLE_CASE: partial_sol
+        run: node -r ts-node/register ./wallet-session-multilap-no-sol.cjs
       - name: Offline Jito safety gate refuses bundle/network operations
         working-directory: target/src
         env:
