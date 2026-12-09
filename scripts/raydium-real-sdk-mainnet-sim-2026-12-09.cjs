@@ -47,21 +47,28 @@ async function findPools(){
  return unique;
 }
 async function findHolder(conn){
+ // No indexed getTokenLargestAccounts RPC call: public nodes throttle that method.
+ // Rugcheck provides discovery candidates; every relevant balance/owner is
+ // independently verified on-chain before using an address as a simulation
+ // fixture. No private keys, signing authority, or broadcast operations.
  try{
-  const largest=await conn.getTokenLargestAccounts(new PublicKey(USDC),'confirmed');
-  for(const it of largest.value.slice(0,20)){
+  const report=await getJson('https://api.rugcheck.xyz/v1/tokens/'+USDC+'/report');
+  const entries=Array.isArray(report?.topHolders)?report.topHolders:[];
+  log({stage:'holder_candidates',count:entries.length});
+  for(const row of entries.slice(0,18)){
    try{
-    const account=await conn.getParsedAccountInfo(it.address,'confirmed');
-    const info=account.value?.data?.parsed?.info;
-    if(info?.mint!==USDC||!info?.owner||Number(info?.tokenAmount?.uiAmount||0)<3)continue;
-    const owner=new PublicKey(info.owner);
+    if(!row.owner||!row.address)continue;
+    const owner=new PublicKey(row.owner);
     if(!PublicKey.isOnCurve(owner.toBuffer()))continue;
+    const account=await conn.getParsedAccountInfo(new PublicKey(row.address),'confirmed');
+    const info=account.value?.data?.parsed?.info;
+    if(info?.mint!==USDC||info?.owner!==owner.toBase58()||Number(info.tokenAmount?.uiAmount||0)<3)continue;
     const state=await conn.getAccountInfo(owner,'confirmed');
     if(!state||!state.owner.equals(SystemProgram.programId)||state.lamports<30000000||state.data.length)continue;
     log({stage:'holder',status:'found',holderHash:hash(owner.toBase58()),sol:state.lamports/1e9,usdc:Number(info.tokenAmount.uiAmount)});
     out.wallet={status:'funded_public_holder',ownerHash:hash(owner.toBase58()),sol:state.lamports/1e9,usdc:Number(info.tokenAmount.uiAmount)};
     return owner;
-   }catch(e){}
+   }catch(e){log({stage:'holder_candidate_rejected',error:short(e)})}
   }
  }catch(e){log({stage:'holder_lookup_error',error:short(e)})}
  out.wallet={status:'not_found_using_ephemeral_unfunded_fixture'};
