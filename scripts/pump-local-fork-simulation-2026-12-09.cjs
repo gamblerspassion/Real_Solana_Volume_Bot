@@ -3,7 +3,7 @@
 // Never calls sendTransaction/sendRawTransaction or a live trading endpoint.
 const fs=require('node:fs');
 const crypto=require('node:crypto');
-const {Connection,Keypair,PublicKey,SystemProgram}=require('@solana/web3.js');
+const {Connection,Keypair,PublicKey,SystemProgram,TransactionMessage,VersionedTransaction}=require('@solana/web3.js');
 const bs58=require('bs58');
 const RaydiumSwap=require('./RaydiumSwap.ts').default;
 const {verifySolQuotedPumpMarket}=require('./pumpMarketValidation.ts');
@@ -79,8 +79,13 @@ async function test(conn,market,action){
     result.messageHash=crypto.createHash('sha256').update(tx.message.serialize()).digest('hex').slice(0,12);
     result.programIds=tx.message.compiledInstructions.map(i=>
       tx.message.staticAccountKeys[i.programIdIndex]?.toBase58()||'lookup').slice(0,22);
+    // Surfpool mainnet fork: use a fresh LOCAL blockhash and a valid ephemeral
+    // test signature. No transaction leaves this isolated simulator.
+    const latest=await conn.getLatestBlockhash('confirmed');
+    tx.message.recentBlockhash=latest.blockhash;
+    tx.sign([keypair]);
     const response=await conn.simulateTransaction(tx,{
-      sigVerify:false,replaceRecentBlockhash:true,commitment:'confirmed'
+      sigVerify:true,replaceRecentBlockhash:false,commitment:'confirmed'
     });
     result.localSimulation=true;
     result.err=response.value.err;
@@ -97,6 +102,20 @@ async function main(){
   const conn=new Connection(LOCAL,{commitment:'confirmed',confirmTransactionInitialTimeout:15000});
   const state=await localRpc('getHealth',[]);
   emit({phase:'fork_health',health:state});
+  // Control test to distinguish a trade error from a broken fork simulator.
+  try {
+    const payer=Keypair.generate();
+    await forkAccount('control',payer.publicKey.toBase58());
+    const recipient=Keypair.generate().publicKey;
+    const fresh=(await conn.getLatestBlockhash('confirmed')).blockhash;
+    const msg=new TransactionMessage({payerKey:payer.publicKey,recentBlockhash:fresh,
+      instructions:[SystemProgram.transfer({fromPubkey:payer.publicKey,toPubkey:recipient,lamports:1000})]
+    }).compileToV0Message();
+    const control=new VersionedTransaction(msg);control.sign([payer]);
+    const check=await conn.simulateTransaction(control,{sigVerify:true,replaceRecentBlockhash:false,commitment:'confirmed'});
+    emit({phase:'local_rpc_canary',valid:check.value.err===null,err:check.value.err,
+      logs:logsFor(check.value.logs)});
+  }catch(e){emit({phase:'local_rpc_canary',valid:false,rpcError:safe(e)})}
   for(const venue of ['curve','amm']){
     const market=await selectMarket(conn,venue);
     if(!market){
