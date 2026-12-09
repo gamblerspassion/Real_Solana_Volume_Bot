@@ -1,0 +1,36 @@
+name: Raydium six-route no-broadcast build tests
+on:
+  push:
+    branches: [diagnostics/raydium-swap-nonbroadcast-2026-12-09]
+permissions:
+  contents: read
+jobs:
+  raydium-no-broadcast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Fetch patched bot trading code (no secrets)
+        run: |
+          git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
+          git -C target rev-parse HEAD
+      - name: Install SDK dependencies without lifecycle scripts
+        working-directory: target/src
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Compile all three trading modules
+        working-directory: target/src
+        run: |
+          printf '%s\n' '{"extends":"./tsconfig.json","include":["RaydiumSwap.ts","pool-keys.ts","pumpMarketValidation.ts"],"exclude":["node_modules"]}' > tsconfig.trading-check.json
+          ./node_modules/.bin/tsc --noEmit --project tsconfig.trading-check.json
+      - name: Six Raydium trade-path builder tests (RPC submission disabled)
+        working-directory: target/src
+        env:
+          RPC_URL: https://offline.invalid
+          DRY_RUN: 'false'
+          JITO_ENABLED: 'false'
+        run: |
+          cp ../../scripts/raydium-sixpath-build-only-2026-12-09.cjs ./raydium-test.cjs
+          node -r ts-node/register ./raydium-test.cjs
