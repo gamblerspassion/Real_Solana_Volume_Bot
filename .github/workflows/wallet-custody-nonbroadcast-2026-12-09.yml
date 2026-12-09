@@ -17,6 +17,7 @@ jobs:
         run: |
           git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
           git -C target rev-parse HEAD
+          echo 'Auditing latest Pump.fun/PumpSwap tx safety and Pinata launch migration'
       - name: Install dependencies without running lifecycle scripts
         working-directory: target/src
         run: |
