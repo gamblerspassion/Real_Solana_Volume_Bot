@@ -1,0 +1,52 @@
+name: Read-only RPC connectivity verification
+on:
+  push:
+    branches: [diagnostics/public-endpoints-2026-12-08]
+    paths: [.github/workflows/rpc-connectivity-verification.yml]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 4ab80dcd07ea14bc82d0f3941936652c9b1d3ffe
+          persist-credentials: false
+      - name: Probe configured RPCs without displaying URLs or credentials
+        run: |
+          python - <<'PY'
+          import pathlib,re,json,urllib.request,urllib.parse,time,concurrent.futures
+          names={"RPC_URL","RPC_URL_2","RPC_URL_3","RPC_URL_FALLBACK_1","RPC_URL_FALLBACK_2"}
+          endpoints={"public-solana-mainnet":"https://api.mainnet-beta.solana.com"}
+          for filename in [".env",".env.local",".env.production","src/.env","src/.env.local","src/.env.production"]:
+              p=pathlib.Path(filename)
+              if not p.is_file(): continue
+              for line in p.read_text(errors="replace").splitlines():
+                  match=re.match(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z_0-9]*)\s*=\s*(.*?)\s*$",line)
+                  if not match or match[1] not in names: continue
+                  url=match[2].strip().strip("'").strip('"')
+                  if not url: continue
+                  try:
+                      u=urllib.parse.urlparse(url)
+                      if u.scheme!="https" or not u.hostname: continue
+                      endpoints[filename+":"+match[1]]=url
+                  except Exception: pass
+          def probe(item):
+              label,url=item
+              for method in ["getHealth","getLatestBlockhash","getSlot"]:
+                  try:
+                      req=urllib.request.Request(url,data=json.dumps({"jsonrpc":"2.0","id":1,"method":method,"params":[]}).encode(),headers={"Content-Type":"application/json"})
+                      t=time.monotonic()
+                      with urllib.request.urlopen(req,timeout=12) as resp:
+                          obj=json.load(resp)
+                      ms=round((time.monotonic()-t)*1000)
+                      if "result" in obj: print(label,method,"PASS",ms,"ms",flush=True)
+                      else: print(label,method,"RPC_ERROR_CODE",obj.get("error",{}).get("code"),flush=True)
+                  except urllib.error.HTTPError as e: print(label,method,"HTTP_ERROR",e.code,flush=True)
+                  except Exception as e: print(label,method,"UNAVAILABLE",type(e).__name__,flush=True)
+          print("Endpoint labels only; no credentials or wallet data displayed. Repository settings are not verified production runtime settings.")
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool: list(pool.map(probe,endpoints.items()))
+          PY
