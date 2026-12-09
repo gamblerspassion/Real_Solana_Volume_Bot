@@ -1,0 +1,48 @@
+name: RaydiumPump read-only application diagnostics
+on:
+  push:
+    branches:
+      - diagnostics/public-endpoints-2026-12-08
+    paths:
+      - .github/workflows/raydiumpump-app-diagnostics.yml
+permissions:
+  contents: read
+jobs:
+  customer-read-path:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read production health and normal browser token lookup
+        shell: bash
+        run: |
+          set -e
+          curl -fsSL --max-time 25 https://raydiumpump.com/api/health | python -m json.tool
+          jar=$(mktemp)
+          trap 'rm -f "$jar"' EXIT
+          curl -fsSL --max-time 25 -c "$jar" -b "$jar" https://raydiumpump.com/dashboard/volume -o /dev/null
+          curl -sSL --max-time 25 -b "$jar" -o /tmp/lookup.json -w 'Token lookup HTTP %{http_code}\n' 'https://raydiumpump.com/api/token/lookup?address=DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263'
+          python -c 'import json; j=json.load(open("/tmp/lookup.json")); d=j.get("data",{}); print(json.dumps({"ok":j.get("ok"),"error":j.get("error"),"token":d.get("token"),"poolType":d.get("poolInfo",{}).get("poolType")},indent=2))'
+  compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 4ab80dcd07ea14bc82d0f3941936652c9b1d3ffe
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare isolated checkout
+        run: |
+          rm -f .env .env.local .env.production .env.production.local src/.env src/.env.local src/.env.production
+          node --version
+          npm --version
+          git rev-parse HEAD
+      - name: Install dependencies without lifecycle scripts
+        run: |
+          if test -f package-lock.json; then npm ci --ignore-scripts; else npm install --ignore-scripts; fi
+          if test -f src/package-lock.json; then npm ci --prefix src --ignore-scripts; else npm install --prefix src --ignore-scripts; fi
+      - name: Compile backend TypeScript without executing it
+        run: ./src/node_modules/.bin/tsc --project src/tsconfig.json --noEmit
