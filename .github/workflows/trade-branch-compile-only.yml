@@ -1,0 +1,25 @@
+name: Isolated Pump trade branch TypeScript compiler check
+on:
+  push:
+    branches:
+      - diagnostics/trade-source-compile-2026-12-09
+permissions:
+  contents: read
+jobs:
+  compile-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Fetch public source branch (no secrets)
+        run: |
+          git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
+          git -C target log -1 --pretty='%h %s'
+      - name: Resolve isolated runtime dependencies without scripts
+        working-directory: target/src
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: TypeScript check — no runtime execution or transactions
+        working-directory: target/src
+        run: ./node_modules/.bin/tsc --noEmit --project tsconfig.json
