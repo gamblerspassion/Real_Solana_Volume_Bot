@@ -6,12 +6,14 @@
  * token/SOL redistribution, stop-after-collect.
  * Absolutely no RPC transfers, mainnet SOL, or on-chain trades.
  */
+const scenario=process.env.OFFLINE_LIFECYCLE_CASE||'happy';
+if(!['happy','early_shutdown','swap_unknown','backup_failure','storage_failure','jito_gate'].includes(scenario))throw Error('Invalid scenario');
 process.env.NODE_ENV='test';
 process.env.DRY_RUN='true';
 process.env.RPC_URL='https://offline.invalid';
 process.env.PLATFORM_FEE_BPS='0';
 process.env.COLD_WALLET_SWEEP_EVERY_N_LAPS='0';
-process.env.JITO_ENABLED='false';
+process.env.JITO_ENABLED=scenario==='jito_gate'?'true':'false';
 process.env.TRADE_DURATION_MAKER_MS='750';
 process.env.buyDuration='190';
 process.env.sellDuration='190';
@@ -68,9 +70,11 @@ setLapEventCallback(event=>{
   tokenCollected:event.totalTokensCollected,
   solCollected:event.totalSolCollected
  });
- if(event.lap>=3)requestShutdown();
+ if(scenario==='storage_failure' && event.lap===1)fs.unlinkSync(sessionPath);
+ if(scenario==='happy' && event.lap>=3)requestShutdown();
 });
 setWalletBackupCallback((wallets,lap)=>{
+ if(scenario==='backup_failure')throw Error('INJECTED_RECOVERY_BACKUP_UNAVAILABLE');
  backup(wallets,lap);rotated.push({lap,addresses:wallets.map(w=>w.publicKey)});
 });
 (async()=>{try{
@@ -88,9 +92,54 @@ setWalletBackupCallback((wallets,lap)=>{
  // Keep no false initial SOL on trading wallets: full session must only use
  // balances that distributor accounted for.
  const flag={value:true};
- await dynamicTrade(admin,initial,mint,'INCREASE_MAKERS_VOLUME',
-  new Connection(process.env.RPC_URL),new Date().toISOString(),
-  'SyntheticTest',flag,1,sessionId+'_session.json');
+ if(scenario==='swap_unknown'){
+  const originalSwap=sim.default.prototype.swap;
+  sim.default.prototype.swap=async function(direction,amount,...rest){
+   if(direction==='buy' && this.keypair.publicKey.toBase58()===initial[0].publicKey){
+    throw Error('SWAP_OUTCOME_UNKNOWN: INJECTED_ACK_LOSS_AND_UNKNOWN_RECEIPT');
+   }
+   return originalSwap.call(this,direction,amount,...rest);
+  };
+ }
+ if(scenario==='early_shutdown')originalSetTimeout(()=>requestShutdown(),10);
+ let runtimeFailure='';
+ try{
+  await dynamicTrade(admin,initial,mint,'INCREASE_MAKERS_VOLUME',
+    new Connection(process.env.RPC_URL),new Date().toISOString(),
+    'SyntheticTest',flag,1,sessionId+'_session.json');
+ }catch(e){runtimeFailure=e.message||String(e)}
+ if(scenario!=='happy'){
+  const expected={
+   early_shutdown:null,
+   swap_unknown:'Unable to drain trading tasks before wallet collection',
+   backup_failure:'Wallet recovery backup failed before distribution',
+   storage_failure:'Failed to persist newly generated wallet keys',
+   jito_gate:'Jito bundle simulation is not offline-safe'
+  }[scenario];
+  if(expected)assert(runtimeFailure.includes(expected), 'Expected '+expected+'; got '+runtimeFailure);
+  else assert.equal(runtimeFailure,'','early stop must collect without error');
+  if(scenario==='early_shutdown'){
+   assert(isShutdownRequested());assert.equal(laps.length,1);assert.equal(rotated.length,0);
+   assert(sim.getSimSolBalance(admin.publicKey)>.94,'funded SOL must return before stop');
+   assert(sim.getSimTokenBalance(admin.publicKey,mint)>=1000,'funded tokens returned');
+  }else if(scenario==='swap_unknown'||scenario==='jito_gate'){
+   assert.equal(laps.length,0,'no lap reported completed after swap failure');
+   assert.equal(rotated.length,0);
+  }else{
+   assert.equal(laps.length,1,'collection succeeded before next-round failure');
+   assert(sim.getSimSolBalance(initial[0].publicKey)<=.001,'retiring wallet collected before failure');
+  }
+  const backups=readRecoveryFile(userId);
+  assert(backups.length>=3,'original wallet keys recoverable');
+  assert.equal(externalRequests.length,0,'forbidden network: '+externalRequests.join(','));
+  assert.equal(flag.value,false,'all trading stopped');
+  console.log('FULL_SYNTHETIC_FAILURE_HANDLING_PASS '+JSON.stringify({
+   scenario,completedLaps:laps.length,rotations:rotated.length,
+   runtimeFailure:runtimeFailure.slice(0,160),originalKeysBackedUp:true,
+   externalRequests:0,actualSol:0,realTrades:0
+  }));
+  return;
+ }
  assert(isShutdownRequested(),'session stops only after third completed collection');
  assert.equal(laps.length,3,'three actual dynamicTrade laps must complete');
  assert.deepEqual(laps.map(x=>x.lap),[1,2,3]);
