@@ -1,0 +1,39 @@
+name: Mainnet Pump four-path funded public-holder simulation
+on:
+  push:
+    branches: [diagnostics/trade-source-compile-2026-12-09]
+permissions:
+  contents: read
+jobs:
+  nonbroadcast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Fetch patched bot source only
+        run: |
+          git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
+          git -C target rev-parse HEAD
+      - name: Install SDKs without running install scripts
+        working-directory: target/src
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Mainnet read-only simulation (NO transaction broadcast)
+        working-directory: target/src
+        env:
+          RPC_URL: https://solana-rpc.publicnode.com
+          DRY_RUN: 'false'
+          JITO_ENABLED: 'false'
+          PUMPPORTAL_URL: https://pumpportal.fun/api/trade-local
+        run: |
+          cp ../../scripts/pump-mainnet-holder-simulation-2026-12-09.cjs ./pump-nonbroadcast-sim.cjs
+          node -r ts-node/register ./pump-nonbroadcast-sim.cjs
+      - name: Store result evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pump-mainnet-holder-nonbroadcast-2026-12-09
+          path: target/src/pump-mainnet-simulation-summary.json
+          if-no-files-found: warn
