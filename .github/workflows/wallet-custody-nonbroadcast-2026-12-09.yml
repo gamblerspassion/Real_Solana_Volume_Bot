@@ -19,7 +19,9 @@ jobs:
           git -C target rev-parse HEAD
       - name: Install dependencies without running lifecycle scripts
         working-directory: target/src
-        run: npm install --ignore-scripts --no-audit --no-fund
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node -e 'const s=require("@raydium-io/raydium-sdk-v2/package.json");if(s.version!=="0.2.88-alpha")throw Error("Outdated Raydium SDK: "+s.version);console.log("LOCKED_LATEST_RAYDIUM_SDK_PASS "+s.version)'
       - name: Simulated SOL and token collection/distribution with balance conservation checks
         working-directory: target/src
         env:
