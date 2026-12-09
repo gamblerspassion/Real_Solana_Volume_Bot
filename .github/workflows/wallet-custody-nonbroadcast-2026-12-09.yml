@@ -28,6 +28,19 @@ jobs:
         run: |
           cp ../../scripts/wallet-custody-dry-audit-2026-12-09.cjs ./wallet-audit-dry.cjs
           node -r ts-node/register ./wallet-audit-dry.cjs
+      - name: Compile wallet custody and collector modules
+        working-directory: target/src
+        run: |
+          printf '%s\n' '{"extends":"./tsconfig.json","include":["utility.ts","dynamicTrade.ts","coldSweep.ts","RaydiumSwap.ts"],"exclude":["node_modules"]}' > tsconfig.wallet-custody.json
+          ./node_modules/.bin/tsc --noEmit --project tsconfig.wallet-custody.json
+      - name: Verify collection outcome on token RPC outage with zero broadcasts
+        working-directory: target/src
+        env:
+          RPC_URL: https://offline.invalid
+          DRY_RUN: 'false'
+        run: |
+          cp ../../scripts/wallet-collection-rpc-outage-test-2026-12-09.cjs ./wallet-collection-outage.cjs
+          node -r ts-node/register ./wallet-collection-outage.cjs
       - name: Error propagation tests against actual distribution function
         working-directory: target/src
         env:
