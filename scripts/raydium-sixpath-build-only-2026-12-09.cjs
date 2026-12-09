@@ -34,14 +34,14 @@ const fake={
    swap:async(args)=>{swapBuilds++;assert.equal(args.txVersion,sdk.TxVersion.V0);assert.equal(args.fixedSide,'in');return mk()}
  },
  clmm:{
-   getPoolInfoFromRpc:async()=>({poolInfo:{},poolKeys:{observationId:Keypair.generate().publicKey.toBase58()},computePoolInfo:{},tickData:{[pool]:{}}}),
+   getPoolInfoFromRpc:async()=>({poolInfo:{},poolKeys:{observationId:Keypair.generate().publicKey.toBase58()},computePoolInfo:{exBitmapInfo:{positiveTickArrayBitmap:Buffer.alloc(1),negativeTickArrayBitmap:Buffer.alloc(1)}},tickData:{[pool]:{}}}),
    swap:async(args)=>{swapBuilds++;assert.equal(args.txVersion,sdk.TxVersion.V0);return mk()}
  },
  cpmm:{
    getPoolInfoFromRpc:async()=>({poolInfo:{mintA:{address:WSOL}},poolKeys:{},rpcData:{
      baseReserve:new BN(1000000000),quoteReserve:new BN(100000000),
      configInfo:{tradeFeeRate:new BN(2500),creatorFeeRate:new BN(0),protocolFeeRate:new BN(0),fundFeeRate:new BN(0)},
-     enableCreatorFee:false
+     enableCreatorFee:false,feeOn:sdk.FeeOn.BothToken
    }}),
    swap:async(args)=>{swapBuilds++;assert.equal(args.txVersion,sdk.TxVersion.V0);return mk()}
  },
