@@ -1,0 +1,53 @@
+name: Public blockchain receipt reconciliation
+on:
+  push:
+    branches:
+      - diagnostics/public-endpoints-2026-12-08
+    paths:
+      - .github/workflows/receipt-reconciliation.yml
+permissions:
+  contents: read
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Reconcile historical native SOL balance changes
+        run: |
+          python - <<'PY'
+          import json, urllib.request, datetime, time
+          from decimal import Decimal
+          url="https://api.mainnet-beta.solana.com"
+          address="5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s"
+          def rpc(method,params):
+              data=json.dumps({"jsonrpc":"2.0","id":1,"method":method,"params":params}).encode()
+              for attempt in range(3):
+                  try:
+                      with urllib.request.urlopen(urllib.request.Request(url,data=data,headers={"Content-Type":"application/json"}),timeout=15) as res:
+                          obj=json.load(res)
+                      if "error" in obj: raise RuntimeError(obj["error"])
+                      return obj["result"]
+                  except Exception:
+                      if attempt==2: raise
+                      time.sleep(3*(attempt+1))
+          rows=rpc("getSignaturesForAddress",[address,{"limit":1000,"commitment":"finalized"}])
+          total=0; credits=0; debits=0; unavailable=0
+          for row in rows:
+              if (row.get("blockTime") or 0)<1767225600: continue
+              sig=row["signature"]
+              try:
+                  tx=rpc("getTransaction",[sig,{"encoding":"jsonParsed","maxSupportedTransactionVersion":0,"commitment":"finalized"}])
+                  if not tx: raise ValueError("transaction unavailable")
+                  keys=[k["pubkey"] if isinstance(k,dict) else k for k in tx["transaction"]["message"]["accountKeys"]]
+                  idx=keys.index(address)
+                  meta=tx["meta"]
+                  delta=meta["postBalances"][idx]-meta["preBalances"][idx]
+                  total+=delta
+                  credits+=delta>0; debits+=delta<0
+                  types=[i.get("parsed",{}).get("type",i.get("program","unparsed")) for i in tx["transaction"]["message"]["instructions"]]
+                  print(datetime.datetime.fromtimestamp(row["blockTime"],datetime.timezone.utc).isoformat(), "SOL net change",str(Decimal(delta)/Decimal(10**9)),"instruction types",types,"signature",sig)
+              except Exception as e:
+                  unavailable+=1; print("Unavailable",sig,str(e))
+              time.sleep(1.2)
+          print("2026 credits:",credits,"debits:",debits,"unavailable:",unavailable,"net SOL:",str(Decimal(total)/Decimal(10**9)))
+          PY
