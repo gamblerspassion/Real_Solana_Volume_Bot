@@ -1,0 +1,39 @@
+name: Offline client outcome ambiguity audit
+on:
+  push:
+    branches: [diagnostics/public-endpoints-2026-12-08]
+    paths: [.github/workflows/offline-client-outcome.yml]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 4ab80dcd07ea14bc82d0f3941936652c9b1d3ffe
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Mock all network calls and test response loss
+        run: |
+          node --experimental-strip-types --input-type=module <<'JS'
+          const {createSession}=await import('./lib/api-client.ts');
+          let calls=0, effects=0;
+          globalThis.fetch=async (_url,opts)=>{
+            if(opts.method!=='POST') throw new Error('unexpected test request');
+            calls++;
+            effects++;
+            if(calls===1) throw new DOMException('Synthetic response lost after mock effect','AbortError');
+            return new Response(JSON.stringify({ok:true,data:{id:'synthetic-record'}}),{status:201,headers:{'content-type':'application/json'}});
+          };
+          const result=await createSession({synthetic:true});
+          console.log('MOCK_POST_CALLS',calls);
+          console.log('MOCK_SIDE_EFFECTS',effects);
+          console.log('CLIENT_REPORTED_SUCCESS',result.ok===true);
+          console.log('DUPLICATE_MOCK_EFFECT_REPRODUCED',effects===2);
+          console.log('All fetch calls mocked; no actual network, wallet or financial operation.');
+          JS
