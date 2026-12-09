@@ -1,0 +1,114 @@
+name: Customer asset custody inventory
+on:
+  push:
+    branches: [diagnostics/public-endpoints-2026-12-08]
+    paths: [.github/workflows/customer-asset-custody.yml]
+permissions:
+  contents: read
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        receipt:
+          - '2wgRAdBUCQXhx6rjZNUZNTWH3RJ8MDk1ynMSUKuaSnnuzCp5urKtXJd6SVybn3eCcmjeU3GNLd2MKfUH33zNv7oH'
+          - '2ocnVsqdsPfBEt5am4AULiwkdKJKV2tTKVrppgssipE47tk5JYGuon4EeP2kJSNZ1JTfLGWL3PnGtos3ByeeJWkY'
+          - 'GiJ7pLpAV1BfPk45KAWWvXvuaZJZNTCNr96bPfzhvim3fBj7BxPzo2aDj5zxKbD6Ss9JJJQLEddcTXv45p61vQr'
+          - '571FDLZuiYRquVKStNmYfGj3zjYw7pyooSQTa5eYYzCiHbZJ3TsGTPoVoHokvmQdAbAsmTz6DnJT5Lv9A8ohfSh2'
+    steps:
+      - name: Audit historical deposits, outcomes and residual SOL (read only)
+        env:
+          RECEIPT: ${{ matrix.receipt }}
+        run: |
+          python - <<'PY'
+          import os,json,urllib.request,time,datetime,collections
+          URL="https://api.mainnet-beta.solana.com"
+          FEE="5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s"
+          SIG=os.environ["RECEIPT"]
+          def rpc(method,params):
+              for i in range(3):
+                  time.sleep(0.9)
+                  try:
+                      req=urllib.request.Request(URL,data=json.dumps({"jsonrpc":"2.0","id":1,"method":method,"params":params}).encode(),headers={"Content-Type":"application/json"})
+                      with urllib.request.urlopen(req,timeout=15) as r: obj=json.load(r)
+                      if "error" in obj: raise RuntimeError(obj["error"])
+                      return obj["result"]
+                  except Exception:
+                      if i==2: raise
+                      time.sleep(5*(i+1))
+          def detail(sig):
+              return rpc("getTransaction",[sig,{"encoding":"jsonParsed","maxSupportedTransactionVersion":0,"commitment":"finalized"}])
+          def ins(tx):
+              return tx["transaction"]["message"]["instructions"]+[i for g in (tx["meta"].get("innerInstructions") or []) for i in g["instructions"]]
+          def transfers(tx):
+              return [p["info"] for i in ins(tx) if isinstance((p:=i.get("parsed",{})),dict) and p.get("type")=="transfer" and "lamports" in p.get("info",{})]
+          receipt=None
+          for attempt in range(3):
+              receipt=detail(SIG)
+              if receipt: break
+              time.sleep(2)
+          if not receipt:
+              print("Receipt unavailable")
+              raise SystemExit(0)
+          ts=receipt["blockTime"]
+          fee=next(t for t in transfers(receipt) if t.get("destination")==FEE)
+          payer=fee["source"]
+          history=rpc("getSignaturesForAddress",[payer,{"before":SIG,"limit":60,"commitment":"finalized"}])
+          targets=collections.defaultdict(int)
+          funding={}
+          unavailable=0
+          for h in history:
+              if not h.get("blockTime") or not 0<=ts-h["blockTime"]<=1200 or h["err"] is not None: continue
+              tx=detail(h["signature"])
+              if not tx: unavailable+=1; continue
+              for t in transfers(tx):
+                  if t.get("source")==payer and t.get("destination") not in (FEE,payer):
+                      dest=t["destination"]
+                      targets[dest]+=t["lamports"]
+                      funding[dest]=min(funding.get(dest,h["blockTime"]),h["blockTime"])
+          amount=sum(targets.values()); expected=amount*150//10000
+          print("CASE",datetime.datetime.fromtimestamp(ts,datetime.timezone.utc).isoformat(),"fee_lamports",fee["lamports"],"outbound_lamports",amount,"expected_initial_fee",expected,"exact_match",expected==fee["lamports"],"candidate_recipients",len(targets),"missing_funding_transactions",unavailable)
+          if not targets: raise SystemExit(0)
+          addrs=list(targets)
+          # No addresses or customer keys are printed; only aggregate results.
+          native=rpc("getMultipleAccounts",[addrs,{"encoding":"base64","commitment":"finalized"}])["value"]
+          vals=[v["lamports"] if v else 0 for v in native]
+          print("Candidate recipient current SOL lamports",sum(vals),"nonzero",sum(v>0 for v in vals),"zero",sum(v==0 for v in vals))
+          if expected!=fee["lamports"]:
+              print("Fee match not established; excluding this group")
+              raise SystemExit(0)
+          counts=collections.Counter()
+          mints=set()
+          seen=set()
+          for addr in addrs:
+              try:
+                  hist=rpc("getSignaturesForAddress",[addr,{"limit":100,"commitment":"finalized"}])
+                  counts["histories_read"]+=1
+                  if len(hist)==100: counts["possibly_truncated_histories"]+=1
+                  after=[h for h in hist if h.get("blockTime",0)>funding[addr]]
+                  counts["wallets_with_later_activity"]+=bool(after)
+                  for h in after:
+                      if h["signature"] not in seen:
+                          seen.add(h["signature"])
+                          counts["later_failed_signatures" if h["err"] else "later_successful_signatures"]+=1
+              except Exception as e:
+                  counts["history_errors"]+=1
+              for program in ["TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA","TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"]:
+                  try:
+                      accounts=rpc("getTokenAccountsByOwner",[addr,{"programId":program},{"encoding":"jsonParsed","commitment":"finalized"}])["value"]
+                      counts["token_account_queries_completed"]+=1
+                      for item in accounts:
+                          counts["token_accounts"]+=1
+                          counts["token_account_lamports"]+=item["account"]["lamports"]
+                          info=item["account"]["data"]["parsed"]["info"]
+                          if int(info["tokenAmount"]["amount"])>0:
+                              counts["nonzero_token_accounts"]+=1
+                              mints.add(info["mint"])
+                  except Exception as e:
+                      counts["token_account_query_errors"]+=1
+          print("CUSTODY_OUTCOMES",dict(counts),"distinct_nonzero_token_mints",len(mints))
+          print("Scope: public balances only; no signing, key retrieval, or claim of ownership.")
+          PY
