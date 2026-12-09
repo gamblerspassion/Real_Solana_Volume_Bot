@@ -89,6 +89,23 @@ function totalSol(w){return w.reduce((s,x)=>s+sim.getSimSolBalance(x.publicKey),
     const retained=JSON.stringify(saved).includes(oldWallet.publicKey);
     emit(retained?'PASS':'UNSAFE_REPRODUCED','retired_wallet_key_remains_recoverable',{oldWalletRetained:retained,newWalletActive:saved.wallets[0].address===newWallet.publicKey});
   }finally{fs.rmSync(dir,{recursive:true,force:true})}
+  // Actual cold-wallet sweep logic, still DRY_RUN and no RPC/broadcast.
+  const coldWallet=Keypair.generate().publicKey;
+  const coldSweep=require('./coldSweep.ts');
+  swapConfig.COLD_WALLET_ADDRESS=coldWallet.toBase58();
+  swapConfig.COLD_WALLET_MIN_KEEP_SOL=0.4;
+  swapConfig.COLD_WALLET_SWEEP_EVERY_N_LAPS=1;
+  sim.setSimSolBalance(admin.publicKey,1.0);
+  sim.setSimSolBalance(coldWallet.toBase58(),0);
+  const coldAmount=await coldSweep.sweepToColdWallet(admin,rpc);
+  const coldSafe=Math.abs(coldAmount-0.6)<1e-8 &&
+    Math.abs(sim.getSimSolBalance(admin.publicKey)-0.4)<1e-8 &&
+    Math.abs(sim.getSimSolBalance(coldWallet.toBase58())-0.6)<1e-8 &&
+    coldSweep.shouldSweepOnLap(1)===true;
+  emit(coldSafe?'PASS':'UNSAFE_REPRODUCED','cold_wallet_sweep_conserves_sol',{sweptSol:coldAmount,adminSol:sim.getSimSolBalance(admin.publicKey),coldSol:sim.getSimSolBalance(coldWallet.toBase58())});
+  swapConfig.COLD_WALLET_ADDRESS=admin.publicKey;
+  const selfSweep=await coldSweep.sweepToColdWallet(admin,rpc);
+  emit(selfSweep===0?'PASS':'UNSAFE_REPRODUCED','cold_wallet_self_sweep_rejected',{selfSweep});
   console.log('WALLET_AUDIT_SUMMARY '+JSON.stringify({passed,unsafeReproduced:problems,liveTransactions:0}));
   if(problems>0)process.exitCode=1;
 })().catch(e=>{console.error('WALLET_AUDIT_FATAL',e?.stack||e);process.exitCode=1});
