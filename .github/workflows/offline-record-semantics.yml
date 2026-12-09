@@ -1,0 +1,58 @@
+name: Offline accounting and record semantics audit
+on:
+  push:
+    branches: [diagnostics/public-endpoints-2026-12-08]
+    paths: [.github/workflows/offline-record-semantics.yml]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 4ab80dcd07ea14bc82d0f3941936652c9b1d3ffe
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare isolated dependencies
+        run: |
+          rm -f .env .env.local .env.production .env.production.local src/.env src/.env.local src/.env.production
+          npm ci --prefix src --ignore-scripts --no-audit
+          npm ci --ignore-scripts --no-audit
+      - name: Synthetic record semantics only
+        env:
+          TS_NODE_TRANSPILE_ONLY: 'true'
+          TS_NODE_COMPILER_OPTIONS: '{"module":"CommonJS","moduleResolution":"node","ignoreDeprecations":"5.0"}'
+        run: |
+          node -r ./src/node_modules/ts-node/register <<'JS'
+          const fs=require('fs'),os=require('os'),path=require('path');
+          const root=fs.mkdtempSync(path.join(os.tmpdir(),'record-semantics-'));
+          process.env.SESSION_DIR=path.join(root,'sessions');
+          process.env.RECOVERY_DIR=path.join(root,'recovery');
+          process.env.USER_SETTINGS_DIR=path.join(root,'users');
+          process.env.SESSION_ENCRYPTION_KEY='a'.repeat(64);
+          const a=require('./lib/analytics.ts');
+          const fee={sessionId:'synthetic-session',adminBalanceLamports:100000,feeLamports:1500,walletCount:1,txHash:'synthetic-signature'};
+          a.recordFeeCollection(fee);a.recordFeeCollection(fee);
+          let summary=a.getAnalyticsSummary();
+          console.log('DUPLICATE_FEE_SIGNATURE_COUNTED_TWICE',Math.round(summary.totalFeeSol*1e9)===3000);
+          console.log('UNIQUE_SESSION_COUNT',summary.totalSessions,'DAILY_SESSION_COUNT',summary.last30Days.at(-1).sessions);
+          const r=require('./lib/wallet-recovery.ts');
+          const wallet={sessionId:'synthetic-session',userId:'synthetic-user',lap:0,role:'trading',publicKey:'synthetic-address',privateKey:'synthetic-placeholder-not-a-key',tokenAddress:'synthetic-token',createdAt:new Date(0).toISOString()};
+          r.backupWallets([wallet]);r.backupWallets([{...wallet,lap:1}]);
+          let rows=r.readRecoveryFile('synthetic-user');
+          console.log('ARCHIVE_ROWS',rows.length,'UNIQUE_PUBLIC_KEYS',new Set(rows.map(x=>x.publicKey)).size);
+          process.env.SESSION_ENCRYPTION_KEY='b'.repeat(64);
+          let threw=false,wrong=false;try{wrong=r.readRecoveryFile('synthetic-user')[0].privateKey!==wallet.privateKey}catch{threw=true}
+          console.log('WRONG_DECRYPTION_KEY_THREW',threw,'UNUSABLE_VALUE_RETURNED',wrong);
+          const s=require('./lib/user-settings.ts');
+          s.saveUserSettings('syntheticuser',{EXAMPLE:'example'});
+          fs.writeFileSync(path.join(process.env.USER_SETTINGS_DIR,'syntheticuser.json'),'{invalid json');
+          console.log('CORRUPT_SETTINGS_REPORTED_AS_EMPTY',Object.keys(s.loadUserSettings('syntheticuser')).length===0);
+          fs.rmSync(root,{recursive:true,force:true});
+          console.log('No network transactions, real keys, real customer records or funds used.');
+          JS
