@@ -1,0 +1,35 @@
+name: Full dry-run bot session lifecycle (zero SOL)
+on:
+  push:
+    branches: [diagnostics/wallet-custody-audit-2026-12-09]
+    paths:
+      - scripts/wallet-session-multilap-no-sol-2026-12-09.cjs
+      - .github/workflows/wallet-session-multilap-no-sol-2026-12-09.yml
+permissions:
+  contents: read
+jobs:
+  three-lap-lifecycle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Retrieve actual bot draft source
+        run: |
+          git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
+          git -C target rev-parse HEAD
+      - name: Install actual bot code dependencies without scripts
+        working-directory: target/src
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Verify three complete synthetic wallet session laps, settlement, key archival
+        working-directory: target/src
+        env:
+          RPC_URL: https://offline.invalid
+          DRY_RUN: 'true'
+          SIM_INITIAL_SOL: '0.001'
+          NODE_ENV: test
+        run: |
+          cp ../../scripts/wallet-session-multilap-no-sol-2026-12-09.cjs ./wallet-session-multilap-no-sol.cjs
+          node -r ts-node/register ./wallet-session-multilap-no-sol.cjs
