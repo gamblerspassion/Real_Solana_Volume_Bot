@@ -107,7 +107,12 @@ jobs:
         working-directory: target
         env:
           RPC_URL: https://offline.invalid
-        run: ./node_modules/.bin/jest --config jest.config.js --runInBand tests/unit/wallet-recovery.test.ts tests/unit/crypto.test.ts tests/unit/session-file.test.ts
+        run: ./node_modules/.bin/jest --config jest.config.js --runInBand tests/unit/wallet-recovery.test.ts tests/unit/crypto.test.ts tests/unit/session-file.test.ts tests/unit/auto-sweep-eligibility.test.ts
+      - name: Complete Jest unit suite to detect unrelated regressions
+        working-directory: target
+        env:
+          RPC_URL: https://offline.invalid
+        run: ./node_modules/.bin/jest --config jest.config.js --runInBand
       - name: Live-mode cold wallet fee-reserve with offline confirmation
         working-directory: target/src
         env:
