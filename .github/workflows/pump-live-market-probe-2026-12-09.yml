@@ -1,0 +1,42 @@
+name: Read-only live Pump market discovery probe
+on:
+  push:
+    branches: [diagnostics/trade-source-compile-2026-12-09]
+permissions:
+  contents: read
+jobs:
+  discovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - name: Check public read-only APIs and sample current markets
+        run: |
+          python3 - <<'PY'
+          import json,urllib.request,urllib.error,time
+          endpoints=[
+            "https://api.dexscreener.com/token-profiles/latest/v1",
+            "https://api.dexscreener.com/token-boosts/latest/v1",
+            "https://api.dexscreener.com/latest/dex/search?q=pump",
+            "https://api.dexscreener.com/latest/dex/search?q=sol"
+          ]
+          for url in endpoints:
+            try:
+              req=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0 (compatible; passive-market-test/1.0)','Accept':'application/json'})
+              with urllib.request.urlopen(req,timeout=18) as r:result=json.load(r);status=r.status
+              arr=result if isinstance(result,list) else (result.get('pairs') or result.get('data') or [])
+              sol=[p for p in arr if (p.get('chainId')=='solana')]
+              curve=[p for p in sol if 'pump' in str(p.get('dexId','')).lower() and 'amm' not in str(p.get('dexId','')).lower()]
+              amm=[p for p in sol if 'pump' in str(p.get('dexId','')).lower() and ('amm' in str(p.get('dexId','')).lower() or p.get('dexId')=='pumpswap')]
+              print('API',url.split('?')[0].split('/')[3:],'http',status,'records',len(arr),'solana',len(sol),'curve',len(curve),'amm',len(amm))
+              print('TOKENS',json.dumps([x.get('tokenAddress',x.get('baseToken',{}).get('address')) for x in (sol[:10])]))
+              if curve: print('CURVE_SAMPLE',json.dumps([{k:obj.get(k) for k in ('dexId','chainId','pairAddress')}|{'base':obj.get('baseToken',{}).get('address'),'quote':obj.get('quoteToken',{}).get('address')} for obj in curve[:3]]))
+              if amm: print('AMM_SAMPLE',json.dumps([{k:obj.get(k) for k in ('dexId','chainId','pairAddress')}|{'base':obj.get('baseToken',{}).get('address'),'quote':obj.get('quoteToken',{}).get('address')} for obj in amm[:3]]))
+            except Exception as e:print('API_ERROR',url.split('?')[0],str(e)[:150])
+          for rpc in ['https://api.mainnet-beta.solana.com','https://solana-rpc.publicnode.com']:
+            try:
+              data=json.dumps({'jsonrpc':'2.0','id':1,'method':'getLatestBlockhash','params':[{'commitment':'confirmed'}]}).encode()
+              req=urllib.request.Request(rpc,data=data,headers={'Content-Type':'application/json'})
+              with urllib.request.urlopen(req,timeout=18) as r:j=json.load(r)
+              print('RPC',rpc,'slot',j.get('result',{}).get('context',{}).get('slot'),'error',str(j.get('error'))[:100])
+            except Exception as e:print('RPC_ERROR',rpc,str(e)[:150])
+          PY
