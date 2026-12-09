@@ -1,0 +1,59 @@
+name: Offline archive and accounting integrity tests
+on:
+  push:
+    branches: [diagnostics/public-endpoints-2026-12-08]
+    paths: [.github/workflows/offline-archive-integrity.yml]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 4ab80dcd07ea14bc82d0f3941936652c9b1d3ffe
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare isolated dependencies
+        run: |
+          rm -f .env .env.local .env.production .env.production.local src/.env src/.env.local src/.env.production
+          npm ci --prefix src --ignore-scripts --no-audit
+          npm ci --ignore-scripts --no-audit
+      - name: Exercise local storage failures with synthetic records
+        env:
+          TS_NODE_TRANSPILE_ONLY: 'true'
+          TS_NODE_COMPILER_OPTIONS: '{"module":"CommonJS","moduleResolution":"node","ignoreDeprecations":"5.0"}'
+        run: |
+          node -r ./src/node_modules/ts-node/register <<'JS'
+          const fs=require('fs'),os=require('os'),path=require('path');
+          const root=fs.mkdtempSync(path.join(os.tmpdir(),'archive-audit-'));
+          const recovery=require('./lib/wallet-recovery.ts');
+          const record={sessionId:'synthetic-session',userId:'synthetic-user',lap:0,role:'trading',publicKey:'synthetic-address',privateKey:'NOT-A-REAL-KEY',tokenAddress:'synthetic-token',createdAt:new Date(0).toISOString()};
+          process.env.SESSION_ENCRYPTION_KEY='a'.repeat(64);
+          process.env.RECOVERY_DIR=path.join(root,'valid');
+          recovery.backupWallets([record]);
+          console.log('NORMAL_BACKUP_RECORDS',recovery.readRecoveryFile('synthetic-user').length);
+          const blocked=path.join(root,'blocked');fs.writeFileSync(blocked,'regular-file');
+          process.env.RECOVERY_DIR=path.join(blocked,'archive');
+          let threw=false;try{recovery.backupWallets([record])}catch{threw=true}
+          console.log('BLOCKED_BACKUP_THREW',threw,'ARCHIVE_EXISTS',fs.existsSync(process.env.RECOVERY_DIR));
+          process.env.SESSION_DIR=path.join(root,'sessions');
+          fs.mkdirSync(process.env.SESSION_DIR);
+          const analytics=require('./lib/analytics.ts');
+          const p=path.join(process.env.SESSION_DIR,'_analytics.json');
+          analytics.recordFeeCollection({sessionId:'synthetic-session',adminBalanceLamports:100000,feeLamports:1500,walletCount:1,txHash:'synthetic-signature'});
+          console.log('ANALYTICS_WRITTEN',fs.existsSync(p));
+          if(fs.existsSync(p)){
+            const j=JSON.parse(fs.readFileSync(p,'utf8'));
+            console.log('NORMAL_FEE_EVENTS',j.events.length);
+            fs.writeFileSync(p,'{invalid json');
+            analytics.recordFeeCollection({sessionId:'synthetic-session-two',adminBalanceLamports:100000,feeLamports:1500,walletCount:1,txHash:'synthetic-signature-two'});
+            const next=JSON.parse(fs.readFileSync(p,'utf8'));
+            console.log('CORRUPT_HISTORY_REPLACED',next.events.length===1&&next.events[0].sessionId==='synthetic-session-two');
+          }
+          fs.rmSync(root,{recursive:true,force:true});
+          JS
