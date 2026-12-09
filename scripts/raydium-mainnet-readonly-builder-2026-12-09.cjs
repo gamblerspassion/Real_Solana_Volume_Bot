@@ -12,7 +12,7 @@ const {Keypair,Connection,VersionedTransaction,PublicKey}=require('@solana/web3.
 const adapterMod=require('./RaydiumSwap.ts');
 const RaydiumSwap=adapterMod.default;
 const WSOL='So11111111111111111111111111111111111111112';
-const USDC='EPjFWdd5AufqSSqeM2qBG2R1NzybapC8G4wEGGkZwyTDt1v';
+const USDC='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const programs={
  Standard:'AMM',
  Concentrated:'CLMM',
