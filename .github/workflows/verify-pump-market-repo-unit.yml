@@ -1,0 +1,22 @@
+name: Pump market regression tests from bot repository
+on:
+  push:
+    branches: [diagnostics/trade-source-compile-2026-12-09]
+permissions:
+  contents: read
+jobs:
+  jest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Fetch current review branch
+        run: git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
+      - name: Install test dependencies without lifecycle scripts
+        working-directory: target
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Test actual imported market decoder
+        working-directory: target
+        run: npx jest --config jest.config.js --runInBand tests/unit/pump-market-validation.test.ts
