@@ -1,0 +1,31 @@
+name: Isolated runtime configuration validation
+on:
+  push:
+    branches: [diagnostics/public-endpoints-2026-12-08]
+    paths: [.github/workflows/runtime-config-validation.yml]
+permissions:
+  contents: read
+jobs:
+  validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 4ab80dcd07ea14bc82d0f3941936652c9b1d3ffe
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare clean dependency environment
+        run: |
+          rm -f .env .env.local .env.production .env.production.local src/.env src/.env.local src/.env.production
+          npm ci --prefix src --ignore-scripts --no-audit
+      - name: Validate configuration loading only, no sessions or transactions
+        run: |
+          set +e
+          env -u RPC_URL -u DRY_RUN ./src/node_modules/.bin/ts-node --project src/tsconfig.json -e "require('./src/swapConfig'); console.log('Configuration loaded')"
+          echo "MISSING_RPC_EXIT=$?"
+          env -u DRY_RUN RPC_URL=https://api.mainnet-beta.solana.com ./src/node_modules/.bin/ts-node --project src/tsconfig.json -e "require('./src/swapConfig'); console.log('Configuration loaded')"
+          echo "EXPLICIT_RPC_EXIT=$?"
