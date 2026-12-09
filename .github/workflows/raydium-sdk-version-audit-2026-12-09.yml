@@ -1,0 +1,50 @@
+name: Raydium SDK 0.2.39 vs 0.2.88 no-broadcast compatibility audit
+on:
+  push:
+    branches: [diagnostics/wallet-custody-audit-2026-12-09]
+    paths: [.github/workflows/raydium-sdk-version-audit-2026-12-09.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check-bot-sdk-api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Retrieve exact draft source; never handle real wallet keys
+        run: |
+          git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
+          echo "BOT_DRAFT_COMMIT=$(git -C target rev-parse HEAD)"
+      - name: Install pinned dependencies, compile and inspect current Raydium
+        working-directory: target/src
+        env:
+          DRY_RUN: 'true'
+          RPC_URL: https://offline.invalid
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          echo '===== PINNED SDK BASELINE ====='
+          node -e 'const s=require("@raydium-io/raydium-sdk-v2");console.log("RAYDIUM_VERSION",require("@raydium-io/raydium-sdk-v2/package.json").version); console.log("CurveCalculator.swapBaseInput.length",s.CurveCalculator.swapBaseInput.length);console.log("FeeOn",s.FeeOn);console.log("PoolUtils.computeAmountOut",typeof s.PoolUtils.computeAmountOut)'
+          npx tsc --noEmit --pretty false -p tsconfig.json
+          echo 'PINNED_TYPESCRIPT_PASS'
+      - name: Install latest confirmed 0.2.88-alpha in isolated checkout
+        working-directory: target/src
+        env:
+          DRY_RUN: 'true'
+          RPC_URL: https://offline.invalid
+        run: |
+          echo '===== UPDATED SDK ONLY; NO APPLICATION PACKAGE FILE CHANGES ====='
+          npm install --no-save --ignore-scripts --no-audit --no-fund @raydium-io/raydium-sdk-v2@0.2.88-alpha
+          node -e 'const s=require("@raydium-io/raydium-sdk-v2");console.log("RAYDIUM_VERSION",require("@raydium-io/raydium-sdk-v2/package.json").version);console.log("CurveCalculator.swapBaseInput.length",s.CurveCalculator.swapBaseInput.length);console.log("FeeOn",s.FeeOn); console.log("PoolUtils.computeAmountOut",typeof s.PoolUtils.computeAmountOut); console.log("has swapInternal",typeof s.swapInternal)'
+          echo '===== FULL BOT TYPECHECK AGAINST 0.2.88 ====='
+          set +e
+          npx tsc --noEmit --pretty false -p tsconfig.json > "$RUNNER_TEMP/raydium-latest-tsc.log" 2>&1
+          code=$?
+          set -e
+          sed -n '1,130p' "$RUNNER_TEMP/raydium-latest-tsc.log"
+          if [ "$code" -eq 0 ]; then echo 'LATEST_SDK_TYPESCRIPT_PASS'; else echo 'LATEST_SDK_TYPESCRIPT_FAIL'; fi
+          echo "LATEST_SDK_TSC_EXIT=$code"
+          echo '===== COMPATIBILITY AUDIT COMPLETED: no transactions broadcast ====='
