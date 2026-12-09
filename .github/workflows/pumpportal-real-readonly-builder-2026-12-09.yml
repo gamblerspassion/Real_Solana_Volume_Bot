@@ -1,0 +1,22 @@
+name: PumpPortal current PumpSwap unsigned-build read-only probe
+on:
+  push:
+    branches: [diagnostics/wallet-custody-audit-2026-12-09]
+    paths:
+      - scripts/pumpportal-real-readonly-builder-2026-12-09.cjs
+      - .github/workflows/pumpportal-real-readonly-builder-2026-12-09.yml
+permissions:
+  contents: read
+jobs:
+  probe-no-sign-no-broadcast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - name: Install lightweight Solana serialization libraries
+        run: npm install --no-save --ignore-scripts --no-audit --no-fund @solana/web3.js@1.98.4
+      - name: Request unsigned PumpSwap buy from current PumpPortal and inspect transaction
+        env: {DRY_RUN: 'false'}
+        run: node scripts/pumpportal-real-readonly-builder-2026-12-09.cjs
