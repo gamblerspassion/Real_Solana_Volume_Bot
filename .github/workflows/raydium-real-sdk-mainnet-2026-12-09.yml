@@ -21,7 +21,7 @@ jobs:
       - name: Construct real Raydium transactions and simulate them on mainnet (NEVER broadcast)
         working-directory: target/src
         env:
-          RPC_URL: https://solana-rpc.publicnode.com
+          RPC_URL: https://api.mainnet-beta.solana.com
           DRY_RUN: 'false'
           JITO_ENABLED: 'false'
         run: |
