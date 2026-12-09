@@ -79,5 +79,28 @@ const infos={AMM:{id:pool},CLMM:{id:pool},CPMM:{id:pool}};
   assert.equal(executeCalls,0);
   assert.equal(attemptedBroadcast,0);
   console.log('PASS missing SDK transaction rejected');
+  // Pure pool routing checks; no external API or RPC access.
+  const {selectSolQuotedRaydiumPool}=require('./pool-keys.ts');
+  const ids={AMM:'675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8',
+    CLMM:'CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK',
+    CPMM:'CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C'};
+  const types={AMM:'Standard',CLMM:'Concentrated',CPMM:'StandardCpmm'};
+  const arbitrary=Keypair.generate().publicKey.toBase58();
+  const poolFixture=(kind,a=token,b=WSOL,program=ids[kind],address=pool)=>({
+    type:types[kind],mintA:{address:a},mintB:{address:b},programId:program,id:address,liquidity:1000
+  });
+  for(const kind of ['AMM','CLMM','CPMM']){
+    assert.equal(selectSolQuotedRaydiumPool([poolFixture(kind)],token)?.poolType,kind);
+    console.log('PASS',kind,'SOL quote pool authenticated');
+  }
+  assert.equal(selectSolQuotedRaydiumPool([poolFixture('CPMM',WSOL,token)],token)?.poolType,'CPMM');
+  console.log('PASS reversed SOL/mint pair accepted');
+  assert.equal(selectSolQuotedRaydiumPool([poolFixture('AMM',token,arbitrary)],token),null);
+  assert.equal(selectSolQuotedRaydiumPool([poolFixture('AMM',arbitrary,WSOL)],token),null);
+  assert.equal(selectSolQuotedRaydiumPool([poolFixture('AMM',token,WSOL,ids.CLMM)],token),null);
+  assert.equal(selectSolQuotedRaydiumPool([{...poolFixture('AMM'),type:'Unknown'}],token),null);
+  assert.equal(selectSolQuotedRaydiumPool([poolFixture('AMM',token,WSOL,ids.AMM,'not a public key')],token),null);
+  assert.equal(selectSolQuotedRaydiumPool([poolFixture('AMM',token,arbitrary),poolFixture('CPMM')],token)?.poolType,'CPMM');
+  console.log('PASS six negative/fallback Raydium pool routing checks');
   console.log('FINAL_RESULT',JSON.stringify({raydiumPathsBuilt:6,negativeChecks:4,executeCalls,attemptedBroadcast,liveTrades:0}));
 })().catch(e=>{console.error('FAIL',e?.stack||e);process.exit(1)});
