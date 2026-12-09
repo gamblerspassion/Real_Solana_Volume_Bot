@@ -1,0 +1,62 @@
+name: Local Solana validator custody execution (disposable wallets only)
+on:
+  push:
+    branches: [diagnostics/wallet-custody-audit-2026-12-09]
+    paths:
+      - scripts/wallet-devnet-custody-integration-2026-12-09.cjs
+      - .github/workflows/wallet-local-validator-custody-2026-12-09.yml
+permissions:
+  contents: read
+jobs:
+  local-solana-custody:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install official local Solana validator CLI
+        timeout-minutes: 7
+        run: |
+          set -euxo pipefail
+          sh -c "$(curl --fail --silent --show-error --location --retry 2 https://release.anza.xyz/stable/install)"
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+      - name: Start isolated Solana validator (no mainnet)
+        timeout-minutes: 3
+        run: |
+          set -euxo pipefail
+          mkdir -p "$RUNNER_TEMP/solana-local-ledger"
+          nohup solana-test-validator --reset --ledger "$RUNNER_TEMP/solana-local-ledger" --rpc-port 8899 --bind-address 127.0.0.1 > "$RUNNER_TEMP/solana-validator.log" 2>&1 &
+          for i in $(seq 1 75); do
+            if curl -fsS -m 2 -H 'Content-Type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"getVersion"}' http://127.0.0.1:8899 | grep -q '"result"'; then
+              echo "LOCAL_VALIDATOR_READY"
+              break
+            fi
+            if [ "$i" -eq 75 ]; then
+              tail -n 120 "$RUNNER_TEMP/solana-validator.log" || true
+              exit 1
+            fi
+            sleep 2
+          done
+      - name: Checkout current draft bot implementation
+        run: |
+          git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
+          git -C target rev-parse HEAD
+      - name: Install exact bot dependencies
+        working-directory: target/src
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Real local-validator SOL and classic SPL funding and collection
+        working-directory: target/src
+        env:
+          CUSTODY_TEST_NETWORK: local
+          CUSTODY_TEST_RPC: http://127.0.0.1:8899
+          RPC_URL: http://127.0.0.1:8899
+          DRY_RUN: 'false'
+          NODE_ENV: test
+        run: |
+          cp ../../scripts/wallet-devnet-custody-integration-2026-12-09.cjs ./wallet-local-validator-custody.cjs
+          node -r ts-node/register ./wallet-local-validator-custody.cjs
+      - name: Validator diagnostic tail on failure
+        if: failure()
+        run: tail -n 120 "$RUNNER_TEMP/solana-validator.log" || true
