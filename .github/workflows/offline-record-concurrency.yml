@@ -1,0 +1,74 @@
+name: Offline concurrent financial record preservation audit
+on:
+  push:
+    branches: [diagnostics/public-endpoints-2026-12-08]
+    paths: [.github/workflows/offline-record-concurrency.yml]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 4ab80dcd07ea14bc82d0f3941936652c9b1d3ffe
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Reproduce shared ledger race with synthetic records
+        run: |
+          node --experimental-strip-types --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import os from 'node:os';
+          import path from 'node:path';
+          import {spawn} from 'node:child_process';
+          const root=fs.mkdtempSync(path.join(os.tmpdir(),'ledger-race-'));
+          const ledger=path.join(root,'_analytics.json');
+          fs.writeFileSync(ledger,JSON.stringify({events:[],lastUpdated:0}));
+          const modulePath=path.resolve('lib/analytics.ts');
+          const childCode=`
+            import fs from 'node:fs';
+            import {syncBuiltinESMExports} from 'node:module';
+            import path from 'node:path';
+            const root=process.env.SESSION_DIR;
+            const id=process.env.FIXTURE_ID;
+            const read=fs.readFileSync;
+            const wait=(name)=>{
+              const end=Date.now()+10000;
+              while(!fs.existsSync(path.join(root,name))){
+                if(Date.now()>end) throw new Error('synthetic barrier timeout');
+                Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10);
+              }
+            };
+            fs.readFileSync=function(p,...args){
+              const data=read.call(this,p,...args);
+              if(String(p)===path.join(root,'_analytics.json')){
+                fs.writeFileSync(path.join(root,id+'.read'),'ready');
+                wait(id==='a'?'b.read':'a.read');
+                if(id==='b') wait('a.done');
+              }
+              return data;
+            };
+            syncBuiltinESMExports();
+            const m=await import(process.env.ANALYTICS_MODULE);
+            m.recordFeeCollection({sessionId:'synthetic-'+id,adminBalanceLamports:100000,feeLamports:1500,walletCount:1,txHash:'mock-receipt-'+id});
+            fs.writeFileSync(path.join(root,id+'.done'),'finished');
+          `;
+          try {
+            await Promise.all(['a','b'].map(id=>new Promise((resolve,reject)=>{
+              const proc=spawn(process.execPath,['--experimental-strip-types','--input-type=module','-e',childCode],{env:{...process.env,SESSION_DIR:root,FIXTURE_ID:id,ANALYTICS_MODULE:modulePath},stdio:'inherit'});
+              proc.on('error',reject);
+              proc.on('exit',code=>code===0?resolve():reject(new Error('fixture child exit '+code)));
+            })));
+            const result=JSON.parse(fs.readFileSync(ledger,'utf8'));
+            const readBoth=['a','b'].every(id=>fs.existsSync(path.join(root,id+'.read')));
+            console.log('BOTH_WORKERS_READ_SAME_BASELINE',readBoth);
+            console.log('EXPECTED_RECEIPT_RECORDS',2,'ACTUAL_RECEIPT_RECORDS',result.events.length);
+            console.log('CONCURRENT_RECORD_LOSS_REPRODUCED',readBoth && result.events.length===1);
+            console.log('Only synthetic records; no network, blockchain or customer data.');
+            if(!readBoth) process.exitCode=1;
+          } finally {fs.rmSync(root,{recursive:true,force:true})}
+          JS
