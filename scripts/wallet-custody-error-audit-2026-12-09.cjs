@@ -25,4 +25,5 @@ const conn={
   console.log('WALLET_AUDIT '+JSON.stringify({type:safe?'PASS':'UNSAFE_REPRODUCED',
     name:'token_distribution_rpc_error_propagation',caught,returned:typeof value,attemptedSends,liveTransactions:0}));
   console.log('WALLET_AUDIT_SUMMARY '+JSON.stringify({unsafeReproduced:safe?0:1,liveTransactions:0}));
+  if(!safe)process.exitCode=1;
 })().catch(e=>{console.error('WALLET_AUDIT_FATAL',e.stack||e);process.exitCode=1});
