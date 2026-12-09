@@ -33,3 +33,30 @@ jobs:
         run: |
           cp ../../scripts/wallet-session-multilap-no-sol-2026-12-09.cjs ./wallet-session-multilap-no-sol.cjs
           node -r ts-node/register ./wallet-session-multilap-no-sol.cjs
+
+      - name: Early stop before swaps still collects already-funded wallets
+        working-directory: target/src
+        env:
+          OFFLINE_LIFECYCLE_CASE: early_shutdown
+        run: node -r ts-node/register ./wallet-session-multilap-no-sol.cjs
+      - name: Unknown swap receipt stops task before collection and persists keys
+        working-directory: target/src
+        env:
+          OFFLINE_LIFECYCLE_CASE: swap_unknown
+        run: node --unhandled-rejections=strict -r ts-node/register ./wallet-session-multilap-no-sol.cjs
+      - name: Wallet backup failure refuses next funding round
+        working-directory: target/src
+        env:
+          OFFLINE_LIFECYCLE_CASE: backup_failure
+        run: node -r ts-node/register ./wallet-session-multilap-no-sol.cjs
+      - name: Session persistence failure blocks rotation and next funding
+        working-directory: target/src
+        env:
+          OFFLINE_LIFECYCLE_CASE: storage_failure
+        run: node -r ts-node/register ./wallet-session-multilap-no-sol.cjs
+      - name: Offline Jito safety gate refuses bundle/network operations
+        working-directory: target/src
+        env:
+          OFFLINE_LIFECYCLE_CASE: jito_gate
+        run: node -r ts-node/register ./wallet-session-multilap-no-sol.cjs
+
