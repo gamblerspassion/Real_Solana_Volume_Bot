@@ -1,0 +1,36 @@
+name: Raydium real SDK nonbroadcast mainnet simulations
+on:
+  push:
+    branches: [diagnostics/raydium-swap-nonbroadcast-2026-12-09]
+permissions:
+  contents: read
+jobs:
+  simulate-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Fetch current repaired trading source (no deployment)
+        run: git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
+      - name: Install version-pinned Raydium and Solana SDKs
+        working-directory: target/src
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Construct real Raydium transactions and simulate them on mainnet (NEVER broadcast)
+        working-directory: target/src
+        env:
+          RPC_URL: https://solana-rpc.publicnode.com
+          DRY_RUN: 'false'
+          JITO_ENABLED: 'false'
+        run: |
+          cp ../../scripts/raydium-real-sdk-mainnet-sim-2026-12-09.cjs ./raydium-mainnet-sim.cjs
+          node ./raydium-mainnet-sim.cjs
+      - name: Archive read-only simulation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: raydium-real-sdk-mainnet-simulation-2026-12-09
+          path: target/src/raydium-mainnet-summary.json
+          if-no-files-found: warn
