@@ -92,6 +92,14 @@ jobs:
         env:
           RPC_URL: https://offline.invalid
         run: ./node_modules/.bin/jest --config jest.config.js --runInBand tests/unit/wallet-recovery.test.ts tests/unit/crypto.test.ts tests/unit/session-file.test.ts
+      - name: Live-mode cold wallet fee-reserve with offline confirmation
+        working-directory: target/src
+        env:
+          RPC_URL: https://offline.invalid
+          DRY_RUN: 'false'
+        run: |
+          cp ../../scripts/wallet-cold-sweep-reserve-test-2026-12-09.cjs ./wallet-cold-sweep-reserve.cjs
+          node -r ts-node/register ./wallet-cold-sweep-reserve.cjs
       - name: Error propagation tests against actual distribution function
         working-directory: target/src
         env:
