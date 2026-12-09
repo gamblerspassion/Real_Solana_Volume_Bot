@@ -73,6 +73,14 @@ jobs:
         run: |
           cp ../../scripts/wallet-stop-and-backup-test-2026-12-09.cjs ./wallet-stop-and-backup.cjs
           node -r ts-node/register ./wallet-stop-and-backup.cjs
+      - name: Dry-run Raydium swap balance-overdraft regression tests
+        working-directory: target/src
+        env:
+          RPC_URL: https://offline.invalid
+          DRY_RUN: 'true'
+        run: |
+          cp ../../scripts/wallet-dry-swap-guards-test-2026-12-09.cjs ./wallet-dry-swap-guards.cjs
+          node -r ts-node/register ./wallet-dry-swap-guards.cjs
       - name: Error propagation tests against actual distribution function
         working-directory: target/src
         env:
