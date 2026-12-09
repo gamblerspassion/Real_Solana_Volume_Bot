@@ -32,6 +32,8 @@ jobs:
           echo 'PINNED_SWAP_ADAPTER_TYPESCRIPT_PASS'
           node -r ts-node/register -e 'const assert=require("node:assert/strict");const f=require("./RaydiumSwap.ts").toSwapBaseUnits;assert.equal(f(0.00001,9).toString(),"10000");assert.equal(f(0.1234567898,9).toString(),"123456789");assert.equal(f(1e-18,18).toString(),"1");assert.throws(()=>f(1e-12,9),/below one/);assert.throws(()=>f(1e12,9),/u64/);assert.throws(()=>f(Infinity,9),/Invalid token/);console.log("RAYDIUM_BASE_UNITS_PRECISION_PASS",6)'
           node -r ts-node/register -e 'const assert=require("node:assert/strict");const s=require("@raydium-io/raydium-sdk-v2");const f=require("./RaydiumSwap.ts").cpmmCreatorFeeOnInput;assert.equal(f({feeOn:s.FeeOn.BothToken},true),true);assert.equal(f({feeOn:s.FeeOn.BothToken},false),true);assert.equal(f({feeOn:s.FeeOn.OnlyTokenA},true),true);assert.equal(f({feeOn:s.FeeOn.OnlyTokenA},false),false);assert.equal(f({feeOn:s.FeeOn.OnlyTokenB},true),false);assert.equal(f({feeOn:s.FeeOn.OnlyTokenB},false),true);assert.throws(()=>f({feeOn:98},true),/Unknown CPMM fee orientation/);console.log("CPMM_CREATOR_FEE_MODE_PASS",7)'
+          cp ../../scripts/raydium-cpmm-economics-2026-12-09.cjs ./raydium-cpmm-economics.cjs
+          node -r ts-node/register ./raydium-cpmm-economics.cjs
           echo '===== BASELINE FULL PROJECT TYPECHECK (UNRELATED FILES ARE REPORTED SEPARATELY) ====='
           npx tsc --noEmit --pretty false -p tsconfig.json > "$RUNNER_TEMP/raydium-full-project-tsc.log" 2>&1 && echo 'FULL_PROJECT_TYPESCRIPT_PASS' || { echo 'FULL_PROJECT_TYPESCRIPT_HAS_ERRORS'; grep -m 8 -E 'error TS' "$RUNNER_TEMP/raydium-full-project-tsc.log"; true; }
       - name: Install latest confirmed 0.2.88-alpha in isolated checkout
