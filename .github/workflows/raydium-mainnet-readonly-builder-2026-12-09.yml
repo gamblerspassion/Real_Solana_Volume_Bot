@@ -1,0 +1,32 @@
+name: Raydium current-pool read-only transaction builder (zero SOL)
+on:
+  push:
+    branches: [diagnostics/wallet-custody-audit-2026-12-09]
+    paths:
+      - scripts/raydium-mainnet-readonly-builder-2026-12-09.cjs
+      - .github/workflows/raydium-mainnet-readonly-builder-2026-12-09.yml
+permissions:
+  contents: read
+jobs:
+  build-three-venue-swaps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '20'}
+      - name: Get actual draft swap adapter
+        run: |
+          git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
+          git -C target rev-parse HEAD
+      - name: Install exact locked dependencies
+        working-directory: target/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Get public pool state and build V0 transactions without broadcasting
+        working-directory: target/src
+        env:
+          RAYDIUM_READ_RPC: https://solana-rpc.publicnode.com
+          DRY_RUN: 'false'
+        run: |
+          cp ../../scripts/raydium-mainnet-readonly-builder-2026-12-09.cjs ./raydium-readonly-build.cjs
+          node -r ts-node/register ./raydium-readonly-build.cjs
