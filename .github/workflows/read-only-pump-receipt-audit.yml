@@ -1,0 +1,95 @@
+name: Read-only Pump receipt instruction audit
+on:
+  push:
+    branches:
+      - diagnostics/trade-source-compile-2026-12-09
+permissions:
+  contents: read
+jobs:
+  historical-instructions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Decode archived public receipts (no wallet access or sends)
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          python3 - <<'PY'
+          import json,time,urllib.request,base64,hashlib
+          ENDPOINTS=["https://api.mainnet-beta.solana.com","https://solana-rpc.publicnode.com"]
+          FAIL=[
+          "4ggj58EjpceK1NHcFHqgtQNj5Yh8J4pXAfDEE2G2B27HFWoLBKraMZafW7mrdJaQ7fesqzqpmkSNmsaK8yhFxawq",
+          "xhXpdEQSEEo3Qn4sGGXoRBqWz1xTi5Sf6uvefYBeVZAqEj2KGf94ZW15w7Q7ytQifeXwVQyMqP9ak7miYjwVsWq",
+          "sqJqyJG7JVdJAohnHoxZiCuFZSQ18A4wuXSh2TPpYmWixjxuLuRqtqvK63cumymbeiic55W71XCegUyJFHnxoYh"]
+          SUCCESS=[
+          "35iAA2jWfVUNhtnwG7G7vRQmonya4JAhjHaJAjPRZyx24yP7yjJ58yBz3FLYZa8q185Eqvd1XQ66LsshRMRq497N",
+          "3Ew4kd9oPEB3qDq6hkymvhHBKMKx2A7GuvpzYuoAi2qyMCUgWWB8sYnehvDbEEBWXkttQiq9fEo8hpFdaKi584fA",
+          "2kwataHzzxCj86x9qN1f49x3buw4AM6HhKswkEHZVKoVP7fbc68STCyFN9JZmJMYGCpFVzmCb4ZTmNgSejc5C3XZ"]
+          PUMP="6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"
+          ROUTER="FAdo9NCw1ssek6Z6yeWzWjhLVsr8uiCwcWNUnKgzTnHe"
+          ALPHABET="123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+          def b58decode(t):
+            n=0
+            for c in t:n=n*58+ALPHABET.index(c)
+            raw=n.to_bytes((n.bit_length()+7)//8,"big")
+            return b"\x00"*(len(t)-len(t.lstrip("1")))+raw
+          def b58encode(data):
+            zeros=len(data)-len(data.lstrip(b"\x00"))
+            n=int.from_bytes(data,"big");r=""
+            while n:n,k=divmod(n,58);r=ALPHABET[k]+r
+            return "1"*zeros+r
+          def rpc(method,params):
+            last=None
+            for attempt in range(5):
+              for url in ENDPOINTS:
+                try:
+                  body=json.dumps({"jsonrpc":"2.0","id":1,"method":method,"params":params}).encode()
+                  req=urllib.request.Request(url,data=body,headers={"Content-Type":"application/json","User-Agent":"readonly-pump-audit/1.0"})
+                  with urllib.request.urlopen(req,timeout=24) as response: result=json.load(response)
+                  if result.get("error"):raise RuntimeError(str(result["error"])[:150])
+                  return result["result"]
+                except Exception as exc: last=str(exc)
+              time.sleep(min(2**attempt,8))
+            raise RuntimeError(f"{method} RPC unavailable: {last}")
+          names={
+           bytes([102,6,61,18,1,218,235,234]):("buy",2,3,None),
+           bytes([56,252,116,8,158,223,205,95]):("buy_exact_sol_in",2,3,None),
+           bytes([184,23,238,97,103,197,211,61]):("buy_v2",1,10,2),
+           bytes([7,5,29,196,245,23,101,80]):("buy_v3",1,5,2),
+           bytes([194,171,28,70,104,77,91,47]):("buy_exact_quote_in_v2",1,10,2)}
+          for label,signatures in [("SEP_FAILED",FAIL),("JUL_SUCCESS",SUCCESS)]:
+            for sig in signatures:
+              sid=hashlib.sha256(sig.encode()).hexdigest()[:12]
+              try:
+                tx=rpc("getTransaction",[sig,{"encoding":"jsonParsed","maxSupportedTransactionVersion":0,"commitment":"finalized"}])
+                if not tx:
+                  print(json.dumps({"group":label,"sig_hash":sid,"status":"unavailable"}));continue
+                message=tx["transaction"]["message"];keys=[x["pubkey"] if isinstance(x,dict) else x for x in message["accountKeys"]]
+                insts=message.get("instructions",[])+[x for g in tx.get("meta",{}).get("innerInstructions",[]) for x in g.get("instructions",[])]
+                found=[]
+                for ins in insts:
+                  if ins.get("programId")!=PUMP or "data" not in ins:continue
+                  try:dis=b58decode(ins["data"])[:8]
+                  except Exception:continue
+                  if dis not in names:continue
+                  name,mintpos,curvepos,quotepos=names[dis]
+                  accts=ins.get("accounts",[])
+                  mint=accts[mintpos] if len(accts)>mintpos else None
+                  curve=accts[curvepos] if len(accts)>curvepos else None
+                  quote=accts[quotepos] if quotepos is not None and len(accts)>quotepos else None
+                  curve_state=None
+                  if curve:
+                    try:
+                      ac=rpc("getAccountInfo",[curve,{"encoding":"base64","commitment":"finalized"}])
+                      d=base64.b64decode(ac["value"]["data"][0]) if ac and ac.get("value") else b""
+                      good=d.startswith(bytes([23,183,248,55,96,216,172,96]))
+                      if good and len(d)>=49:
+                        quote_mint=b58encode(d[83:115]) if len(d)>=115 else "11111111111111111111111111111111"
+                        curve_state={"ownerPump":ac["value"]["owner"]==PUMP,"validDiscriminator":True,"completeNow":bool(d[48]),"quoteMintNow":quote_mint,"byteLength":len(d)}
+                      else:curve_state={"validDiscriminator":False,"byteLength":len(d)}
+                    except Exception as ex:curve_state={"fetch_error":str(ex)[:95]}
+                  found.append({"instruction":name,"mint":mint,"quoteArg":quote,"curve":curve,"curveState":curve_state})
+                print(json.dumps({"group":label,"sig_hash":sid,"blockTime":tx.get("blockTime"),"error":tx["meta"].get("err"),"outerRouter":any(x.get("programId")==ROUTER for x in message["instructions"]),"pumpBuys":found},sort_keys=True))
+              except Exception as ex:
+                print(json.dumps({"group":label,"sig_hash":sid,"read_error":str(ex)[:180]}))
+          PY
