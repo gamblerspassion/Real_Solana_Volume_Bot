@@ -59,6 +59,13 @@ jobs:
         run: |
           cp ../../scripts/pump-local-fork-simulation-2026-12-09.cjs ./pump-fork-run.cjs
           node -r ts-node/register ./pump-fork-run.cjs
+      - name: Show local fork diagnostic errors
+        if: always()
+        run: |
+          if [ -f /tmp/surfpool.log ]; then
+            echo "SURFPOOL_LOCAL_LOG_TAIL"
+            tail -75 /tmp/surfpool.log | cut -c 1-370
+          fi
       - name: Preserve fork test evidence
         if: always()
         uses: actions/upload-artifact@v4
