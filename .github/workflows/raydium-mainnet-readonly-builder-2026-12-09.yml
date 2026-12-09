@@ -25,7 +25,7 @@ jobs:
       - name: Get public pool state and build V0 transactions without broadcasting
         working-directory: target/src
         env:
-          RAYDIUM_READ_RPC: https://solana-rpc.publicnode.com
+          RAYDIUM_READ_RPC: https://api.mainnet.solana.com
           DRY_RUN: 'false'
         run: |
           cp ../../scripts/raydium-mainnet-readonly-builder-2026-12-09.cjs ./raydium-readonly-build.cjs
