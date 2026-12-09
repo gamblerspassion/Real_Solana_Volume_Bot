@@ -1,0 +1,28 @@
+name: Read-only Pump public holder fixture check
+on:
+  push:
+    branches: [diagnostics/trade-source-compile-2026-12-09]
+permissions:
+  contents: read
+jobs:
+  holders:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - name: Check public holder read access for two validated mints
+        run: |
+          python3 - <<'PY'
+          import urllib.request,json,hashlib
+          mints=['3xZSxnNt5Dmw4aRtV7VNgxWoyDnnfmgukMMMKehapump','HLXa8TgMpY2Q3FCHDRHuYteAgF12H2aeSeweSr72pump']
+          for mint in mints:
+            for site in ('https://api.rugcheck.xyz/v1/tokens/'+mint+'/report','https://advanced-api-v2.pump.fun/coins/top-holders-and-sol-balance/'+mint):
+              try:
+                req=urllib.request.Request(site,headers={'Accept':'application/json','User-Agent':'Mozilla/5.0'})
+                with urllib.request.urlopen(req,timeout=20) as res:r=json.load(res)
+                holders=r.get('topHolders',r.get('holders',[])) if isinstance(r,dict) else (r if isinstance(r,list) else [])
+                print('HOLDER_API',mint[:10],site.split('/')[2],'http',res.status,'keys',list(r)[:15] if isinstance(r,dict) else 'array','count',len(holders))
+                for holder in holders[:5]:
+                  owner=holder.get('owner',holder.get('wallet',''))
+                  print('HOLDER_SAMPLE',json.dumps({'ownerHash':hashlib.sha256(owner.encode()).hexdigest()[:13],'tokenAccount':holder.get('address'),'amount':holder.get('uiAmount',holder.get('amount'))}))
+              except Exception as e:print('HOLDER_API_ERROR',mint[:10],site.split('/')[2],str(e)[:210])
+          PY
