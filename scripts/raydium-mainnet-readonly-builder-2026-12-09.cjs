@@ -4,7 +4,7 @@
 // The SDK's actual buildTx methods for AMM/CLMM/CPMM are exercised.
 process.env.DRY_RUN='false';
 process.env.NODE_ENV='test';
-process.env.RPC_URL=process.env.RAYDIUM_READ_RPC||'https://solana-rpc.publicnode.com';
+process.env.RPC_URL=process.env.RAYDIUM_READ_RPC||'https://api.mainnet.solana.com';
 process.env.RPC_URL_FALLBACK_1='https://api.mainnet-beta.solana.com';
 process.env.PLATFORM_FEE_BPS='0';
 const assert=require('node:assert/strict'),bs58=require('bs58'),axios=require('axios');
@@ -40,6 +40,10 @@ for(const name of ['sendTransaction','sendRawTransaction','sendEncodedTransactio
   if(![pool.mintA?.address,pool.mintB?.address].includes(USDC)||![pool.mintA?.address,pool.mintB?.address].includes(WSOL))continue;
   byType[type]=pool;
  }
+ // Raydium's official CPMM demo provides a known SOL/USDC pool ID.
+ // API's first liquidity-ranked page does not necessarily include all types.
+ if(!byType.CPMM)byType.CPMM={id:'7JuwJuNU88gurFnyWeiyGKbFmExMWcmRZntn9imEzdny',
+    type:'StandardCpmm',mintA:{address:USDC},mintB:{address:WSOL}};
  const results=[];
  for(const type of ['AMM','CLMM','CPMM']){
   const pool=byType[type];
