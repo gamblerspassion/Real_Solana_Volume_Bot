@@ -1,0 +1,26 @@
+name: Public service availability diagnostics
+on:
+  push:
+    branches:
+      - diagnostics/public-endpoints-2026-12-08
+permissions:
+  contents: read
+jobs:
+  http-probes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check public service routes
+        shell: bash
+        run: |
+          for url in 'https://raydiumpump.com/' 'https://raydiumpump.com/api/health' 'https://raydiumpump.com/dashboard/volume' 'https://raydiumpump.com/api/token/lookup?address=DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263' 'https://raydium-pump.onrender.com/api/health' 'https://api.dexscreener.com/latest/dex/tokens/DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263'; do
+            echo "::group::$url"
+            curl -sS -L --max-time 20 -o /tmp/probe-body -w 'HTTP %{http_code} time=%{time_total}\n' "$url" || true
+            if test -f /tmp/probe-body; then
+              python -c 'import json; p="/tmp/probe-body"; s=open(p).read(); print("Response bytes:",len(s)); print("JSON keys:",list(json.loads(s).keys()) if s.lstrip().startswith("{") else "not JSON")' || true
+              rm /tmp/probe-body
+            fi
+            echo "::endgroup::"
+          done
+          curl -sS --max-time 20 -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"getLatestBlockhash","params":[{"commitment":"confirmed"}]}' https://api.mainnet-beta.solana.com
+          echo
