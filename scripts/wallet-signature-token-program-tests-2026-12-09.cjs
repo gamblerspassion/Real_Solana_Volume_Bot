@@ -3,8 +3,8 @@ process.env.RPC_URL='https://offline.invalid';process.env.DRY_RUN='false';
 const assert=require('node:assert/strict');
 const bs58=require('bs58');
 const {Keypair,SystemProgram,Transaction}=require('@solana/web3.js');
-const {TOKEN_PROGRAM_ID,TOKEN_2022_PROGRAM_ID}=require('@solana/spl-token');
-const {readTokenCustodySnapshot,planTokenRecovery}=require('./walletTokenCustody.ts');
+const {TOKEN_PROGRAM_ID,TOKEN_2022_PROGRAM_ID,ExtensionType}=require('@solana/spl-token');
+const {readTokenCustodySnapshot,planTokenRecovery,assertSupportedTokenCustodyMintExtensions,assertSupportedTokenCustodyAccountExtensions}=require('./walletTokenCustody.ts');
 const {submitCustodyTransfer}=require('./custodySettlement.ts');
 let passed=0;function ok(name,extra={}){passed++;console.log('CUSTODY_ASSERT_PASS '+JSON.stringify({name,...extra}))}
 function mintInfo(mint,program,decimals){
@@ -54,6 +54,20 @@ function mockSettlement(mode){
     assert(m.getReads()>0);
     ok(program.equals(TOKEN_PROGRAM_ID)?'classic_spl_multi_account':'token_2022_multi_account',{accountCount:snap.accounts.length,units:snap.totalAmount.toString()});
   }
+  // A classic checked transfer cannot safely support TransferHook extra
+  // accounts, confidential balances, transfer fees, permanent delegates or
+  // nontransferable mints. Do not silently claim complete custody.
+  assertSupportedTokenCustodyMintExtensions([ExtensionType.MetadataPointer,ExtensionType.TokenMetadata]);
+  ok('token2022_metadata_extensions_safe');
+  const restricted=['TransferFeeConfig','TransferHook','NonTransferable','PermanentDelegate','ConfidentialTransferMint','DefaultAccountState'];
+  for(const type of restricted){
+    const code=ExtensionType[type];assert.equal(typeof code,'number',type);
+    assert.throws(()=>assertSupportedTokenCustodyMintExtensions([code]),/Unsupported Token-2022 mint extension/);
+    ok('token2022_mint_'+type+'_rejected');
+  }
+  assertSupportedTokenCustodyAccountExtensions([ExtensionType.ImmutableOwner]);
+  assert.throws(()=>assertSupportedTokenCustodyAccountExtensions([ExtensionType.MemoTransfer]),/Unsupported Token-2022 account extension/);
+  ok('token2022_account_memo_required_rejected');
   const from=Keypair.generate(),to=Keypair.generate();
   for(const mode of ['success','ambiguous']){
     const m=mockSettlement(mode);
