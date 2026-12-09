@@ -90,4 +90,5 @@ function totalSol(w){return w.reduce((s,x)=>s+sim.getSimSolBalance(x.publicKey),
     emit(retained?'PASS':'UNSAFE_REPRODUCED','retired_wallet_key_remains_recoverable',{oldWalletRetained:retained,newWalletActive:saved.wallets[0].address===newWallet.publicKey});
   }finally{fs.rmSync(dir,{recursive:true,force:true})}
   console.log('WALLET_AUDIT_SUMMARY '+JSON.stringify({passed,unsafeReproduced:problems,liveTransactions:0}));
+  if(problems>0)process.exitCode=1;
 })().catch(e=>{console.error('WALLET_AUDIT_FATAL',e?.stack||e);process.exitCode=1});
