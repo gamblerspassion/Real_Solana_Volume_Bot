@@ -7,7 +7,7 @@
  * Absolutely no RPC transfers, mainnet SOL, or on-chain trades.
  */
 const scenario=process.env.OFFLINE_LIFECYCLE_CASE||'happy';
-if(!['happy','early_shutdown','swap_unknown','backup_failure','storage_failure','jito_gate','low_collected_sol'].includes(scenario))throw Error('Invalid scenario');
+if(!['happy','early_shutdown','swap_unknown','backup_failure','storage_failure','jito_gate','low_collected_sol','partial_sol'].includes(scenario))throw Error('Invalid scenario');
 process.env.NODE_ENV='test';
 process.env.DRY_RUN='true';
 process.env.RPC_URL='https://offline.invalid';
@@ -92,6 +92,13 @@ setWalletBackupCallback((wallets,lap)=>{
  // Keep no false initial SOL on trading wallets: full session must only use
  // balances that distributor accounted for.
  if(scenario==='low_collected_sol')swapConfig.RENT_EXEMPT_SWAP_FEE=0.25;
+ if(scenario==='partial_sol'){
+  Math.random=()=>0.5; // ensure two new wallets for the partial-funding case
+  const utility=require('./utility.ts');
+  utility.distributeSol=async(_admin,wallets,_amount,_connection)=>({
+   successWallets:wallets.slice(0,1)
+  });
+ }
  const flag={value:true};
  if(scenario==='swap_unknown'){
   const originalSwap=sim.default.prototype.swap;
@@ -116,7 +123,8 @@ setWalletBackupCallback((wallets,lap)=>{
    backup_failure:'Wallet recovery backup failed before distribution',
    storage_failure:'Failed to persist newly generated wallet keys',
    jito_gate:'Jito bundle simulation is not offline-safe',
-   low_collected_sol:null
+   low_collected_sol:null,
+   partial_sol:'Partial SOL distribution'
   }[scenario];
   if(expected)assert(runtimeFailure.includes(expected), 'Expected '+expected+'; got '+runtimeFailure);
   else assert.equal(runtimeFailure,'','early stop must collect without error');
@@ -135,6 +143,12 @@ setWalletBackupCallback((wallets,lap)=>{
   }else{
    assert.equal(laps.length,1,'collection succeeded before next-round failure');
    assert(sim.getSimSolBalance(initial[0].publicKey)<=.001,'retiring wallet collected before failure');
+  }
+  if(scenario==='partial_sol'){
+   assert.equal(rotated.length,1,'new wallets must have been created before simulated partial funding');
+   const file=JSON.parse(fs.readFileSync(sessionPath,'utf8'));
+   assert.equal(file.wallets.length,2,'both wallets persisted despite only one reported funded');
+   for(const wallet of file.wallets)assert(readRecoveryFile(userId).some(x=>x.publicKey===wallet.address));
   }
   const backups=readRecoveryFile(userId);
   assert(backups.length>=3,'original wallet keys recoverable');
