@@ -49,6 +49,14 @@ jobs:
         run: |
           cp ../../scripts/wallet-signature-token-program-tests-2026-12-09.cjs ./wallet-signature-token-program-tests.cjs
           node -r ts-node/register ./wallet-signature-token-program-tests.cjs
+      - name: Actual Token-2022 multisource distribution with offline mock confirmation
+        working-directory: target/src
+        env:
+          RPC_URL: https://offline.invalid
+          DRY_RUN: 'false'
+        run: |
+          cp ../../scripts/wallet-distributor-multisource-test-2026-12-09.cjs ./wallet-distributor-multisource.cjs
+          node -r ts-node/register ./wallet-distributor-multisource.cjs
       - name: Error propagation tests against actual distribution function
         working-directory: target/src
         env:
