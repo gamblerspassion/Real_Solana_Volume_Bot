@@ -93,6 +93,7 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           node -e 'let s=require("@raydium-io/raydium-sdk-v2/package.json");if(s.version!=="0.2.88-alpha")throw Error("Dashboard SDK mismatch");console.log("DASHBOARD_LATEST_RAYDIUM_SDK_PASS "+s.version)'
+          node -e 'const y=require("fs").readFileSync("yarn.lock","utf8");if(!y.includes("0.2.88-alpha")||y.includes("@raydium-io/raydium-sdk-v2@0.2.39-alpha"))throw Error("Render Yarn lock is stale");console.log("RENDER_FROZEN_YARN_LOCK_VERSION_PASS")'
       - name: Raydium swap SDK confirmation and no-double-retry receipt tests
         working-directory: target/src
         env:
