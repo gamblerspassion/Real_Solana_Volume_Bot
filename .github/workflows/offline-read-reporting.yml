@@ -1,0 +1,41 @@
+name: Offline read-only response reporting audit
+on:
+  push:
+    branches: [diagnostics/public-endpoints-2026-12-08]
+    paths: [.github/workflows/offline-read-reporting.yml]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 4ab80dcd07ea14bc82d0f3941936652c9b1d3ffe
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exercise read-only client with synthetic responses
+        run: |
+          node --experimental-strip-types --input-type=module <<'JS'
+          const {listSessions}=await import('./lib/api-client.ts');
+          globalThis.fetch=async ()=>new Response(JSON.stringify({ok:true,data:[]}),{status:500});
+          const result=await listSessions();
+          console.log('HTTP_500_WITH_OK_BODY_ACCEPTED',result.ok===true);
+          globalThis.fetch=async ()=>new Response(JSON.stringify({ok:false,error:'Synthetic insufficient balance',details:{requiredSol:1,balanceSol:0}}),{status:400});
+          try{await listSessions()}catch(e){console.log('ZERO_BALANCE_DETAILS_OMITTED',!e.message.includes('0.0000 SOL'))}
+          let bodySignal;
+          globalThis.fetch=async (_url,opts)=>{
+            bodySignal=opts.signal;
+            return {status:200,json:async()=>{await new Promise(r=>setTimeout(r,30));return {ok:true,data:[]}}};
+          };
+          const originalSetTimeout=globalThis.setTimeout;
+          globalThis.setTimeout=(fn,ms,...args)=>originalSetTimeout(fn,ms===20000?5:ms,...args);
+          await listSessions();
+          globalThis.setTimeout=originalSetTimeout;
+          console.log('BODY_READ_OUTLIVED_REQUEST_DEADLINE',!bodySignal.aborted);
+          console.log('No live network or financial actions; all fetch responses mocked.');
+          JS
