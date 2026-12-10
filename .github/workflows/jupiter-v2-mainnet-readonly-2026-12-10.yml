@@ -1,4 +1,4 @@
-name: Real Jupiter V2 mainnet nonbroadcast order simulation
+name: Real Jupiter V2 mainnet nonbroadcast buy sell simulation
 # Public-RPC-compatible 8-account batches; never broadcasts trades.
 on:
   push:
