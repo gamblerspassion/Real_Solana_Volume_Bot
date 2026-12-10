@@ -240,8 +240,9 @@ async function runCase(conn,market,action,holder){
     const payload=await requestUnsignedTx({publicKey:pubkey,mint:market.mint,action,amount,slippagePercent,pool:market.venue==='curve'?'pump':'pump-amm'});
     // Validate the EXACT bytes from the pinned provider response BEFORE simulation.
     // This is the same security gate reached by the real application's signing path.
-    const supply = action==='sell' ? await conn.getTokenSupply(keyOf(market.mint),'confirmed') : null;
-    const decimals = supply?.value?.decimals ?? 6;
+    const mintAccount = action==='sell' ? await conn.getAccountInfo(keyOf(market.mint),'confirmed') : null;
+    if(action==='sell' && (!mintAccount || mintAccount.data.length < 82))throw Error('mint account unavailable for raw decimal decode');
+    const decimals = action==='sell' ? mintAccount.data[44] : 6;
     const intent = {
       direction:action,
       venue:market.venue==='curve'?'bonding-curve':'pump-amm',
