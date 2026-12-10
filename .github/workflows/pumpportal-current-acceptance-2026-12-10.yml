@@ -1,48 +1,61 @@
-name: PumpPortal pinned-venue nonbroadcast acceptance
-# Recheck sell route with raw mint-decimal read (non-indexed RPC).
+name: Pump official SDK direct-curve nonbroadcast acceptance
 on:
   push:
-    branches:
-      - diagnostics/pumpportal-current-acceptance-2026-12-10
-    paths:
-      - .github/workflows/pumpportal-current-acceptance-2026-12-10.yml
-env:
-  RPC_URL: https://solana-rpc.publicnode.com
+    branches: [diagnostics/pumpportal-current-acceptance-2026-12-10]
+    paths: [.github/workflows/pumpportal-current-acceptance-2026-12-10.yml]
 permissions:
   contents: read
+env:
+  RPC_URL: https://solana-rpc.publicnode.com
+  DRY_RUN: 'false'
 jobs:
   acceptance:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 17
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Fetch EXACT draft commit (never touch production)
+      - name: Fetch the EXACT draft commit (production untouched)
         run: |
           git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
-          echo "FETCHED_DRAFT_SHA=$(git -C target rev-parse HEAD)"
-          test "$(git -C target rev-parse HEAD)" = "e7260fdbcb016b80854b2cfc85760618b61c3de4"
-      - name: Install locked dependencies without running lifecycle scripts
+          sha="$(git -C target rev-parse HEAD)"
+          echo "TESTED_SHA=$sha"
+          test "$sha" = "4937c27841aa383e6e7e22ab83adde24dc4fbbaa"
+      - name: Install updated official Pump SDK safely
         run: |
-          cd target/src && npm ci --ignore-scripts --no-audit --no-fund
+          cd target/src && npm install --ignore-scripts --no-audit --no-fund
+          node -e 'let p=require("@pump-fun/pump-sdk/package.json");console.log("OFFICIAL_PUMP_SDK_VERSION="+p.version);if(p.version!=="4.3.1")process.exit(1)'
           cd .. && npm ci --ignore-scripts --no-audit --no-fund
-      - name: Compile both trading engine and dashboard
+      - name: Compile trading code and dashboard
         run: |
           cd target/src && ./node_modules/.bin/tsc --noEmit --pretty false --project tsconfig.json
           cd .. && ./node_modules/.bin/tsc --noEmit --pretty false
-      - name: Full preexisting Jest suite including security test
+      - name: Full repository Jest regression
         run: |
-          cd target && ./node_modules/.bin/jest --config jest.config.js --runInBand
-      - name: Pinned PumpPortal buy and sell for both venues - simulate only
+          cd target
+          ./node_modules/.bin/jest --config jest.config.js --runInBand
+      - name: Real first-party Pump and protected PumpSwap: 4 mainnet simulations, NO broadcasts
         shell: bash
         run: |
-          set +e
-          cp scripts/pumpportal-current-acceptance-2026-12-10.cjs target/src/pumpportal-current-acceptance.cjs
+          cp scripts/pump-direct-acceptance-2026-12-10.cjs target/src/pump-direct-acceptance.cjs
           cd target/src
-          TS_NODE_TRANSPILE_ONLY=true TS_NODE_PROJECT=./tsconfig.json node -r ts-node/register/transpile-only pumpportal-current-acceptance.cjs > pumpportal-acceptance-results.log 2>&1
-          result=$?
-          grep -E 'RPC_READY|TEST_RESULT|FINAL_SUMMARY|PUMPPORTAL|ERROR|Error' pumpportal-acceptance-results.log | cut -c1-600 || true
-          echo "ACCEPTANCE_EXIT_CODE=$result"
-          exit "$result"
+          set +e
+          TS_NODE_TRANSPILE_ONLY=true TS_NODE_PROJECT=./tsconfig.json node -r ts-node/register/transpile-only pump-direct-acceptance.cjs > pump-direct-results.log 2>&1
+          exitcode=$?
+          grep -E 'RPC_READY|TEST_RESULT|FINAL_SUMMARY|PUMP_DIRECT|ERROR|Error' pump-direct-results.log | cut -c1-1000 || true
+          echo "ACCEPTANCE_EXIT_CODE=$exitcode"
+          exit "$exitcode"
+      - name: Emit lockfile in numbered base64 chunks for deterministic repository update
+        if: success()
+        shell: bash
+        run: |
+          node - <<'NODE'
+          const fs=require('fs'),crypto=require('crypto');
+          const raw=fs.readFileSync('target/src/package-lock.json');
+          console.log('NEW_LOCK_SHA256 '+crypto.createHash('sha256').update(raw).digest('hex'));
+          const b=raw.toString('base64');
+          for(let i=0;i<b.length;i+=2500)console.log('LOCK_CHUNK_'+String(i/2500).padStart(4,'0')+' '+b.slice(i,i+2500));
+          console.log('NEW_LOCK_CHUNK_COUNT '+Math.ceil(b.length/2500));
+          NODE
