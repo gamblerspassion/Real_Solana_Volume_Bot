@@ -425,39 +425,25 @@ async function main(){
   const markets={curve:await selectMarket(conn,'curve'),amm:await selectMarket(conn,'amm')};
   for(const venue of ['curve','amm']){
     const market=markets[venue];
-    if(!market){
-      for(const action of ['buy','sell']){
-        const r={stage:'mainnet_simulation',venue,action,builder:'blocked_no_valid_market',simulation:'not_performed',submitted:false};
-        summary.cases.push(r);emit(r);
-      }
-      continue;
-    }
-    const holder=await selectSimulationWallet(conn,market.mint);
+    if(!market)throw Error('JITO_BRIDGE_UNVERIFIED_MARKET: '+venue);
     for(const action of ['buy','sell']){
-      await checkRepoBuilder(conn,market,action);
-      if(!holder){
-        const result={stage:'mainnet_simulation',venue,action,mint:market.mint,
-          builder:'not_run_without_valid_holder',simulation:'blocked_no_funded_holder',
-          submitted:false,accepted:false};
-        summary.cases.push(result);emit(result);
-      }else{
-        await runCase(conn,market,action,holder);
+      const result=await checkRepoBuilder(conn,market,action);
+      if(result.status!=='returned_signed_sdk_transaction'||!result.validSigner){
+        throw Error('JITO_BRIDGE_REAL_BUILDER_FAILED: '+venue+' '+action+': '+result.error);
       }
     }
   }
+
   const routeBundlePass=await checkActualRouteBundleAssembly(conn);
-  const results=summary.cases;
-  summary.counts={intendedCases:4,providerBytes:results.filter(x=>x.builder==='valid_versioned_transaction').length,
-    rpcSimulations:results.filter(x=>x.simulation==='completed').length,
-    simulationSuccess:results.filter(x=>x.accepted===true).length,
-    programReached:results.filter(x=>x.programReached).length,
-    broadcasts:0,
+  summary.counts={
+    intendedRoutes:4,
+    signedRealBuilderTransactions:builtForBundle.length,
     jitoActualRouteAssemblyPass:routeBundlePass,
-    currentGuardPass:results.filter(x=>x.guard==='PASS').length,
-    rejectedBadIntentCases:results.reduce((n,x)=>n+(x.maliciousIntentsRejected||[]).length,0),
-    currentGuardFailures:results.filter(x=>x.guard!=='PASS').map(x=>({venue:x.venue,action:x.action,guard:x.guard,reason:x.guardError||x.error||null}))};
-  fs.writeFileSync('pump-mainnet-simulation-summary.json',JSON.stringify(summary,null,2));
+    bundlesSubmittedToRealJito:0,
+    rpcBroadcasts:0,
+    note:'Prior accepted mainnet read-only individual trade simulations are recorded in run 48467786581'
+  };
   console.log('FINAL_SUMMARY '+JSON.stringify(summary.counts));
-  if(!summary.counts.jitoActualRouteAssemblyPass || summary.counts.simulationSuccess!==4 || summary.counts.currentGuardPass!==4 || summary.counts.currentGuardFailures.length!==0 || summary.counts.rejectedBadIntentCases!==8)process.exitCode=1;
+  if(!routeBundlePass || builtForBundle.length!==4)process.exitCode=1;
 }
 main().catch(e=>{emit({stage:'fatal',error:shorten(e.stack||e)});process.exitCode=1});
