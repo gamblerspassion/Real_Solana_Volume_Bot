@@ -25,7 +25,7 @@ jobs:
         run: |
           git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
           echo "CUSTODY_ACCEPTANCE_SHA=$(git -C target rev-parse HEAD)"
-          test "$(git -C target rev-parse HEAD)" = "0671661c7599fb835d3e6ed68f624e9af3bb6ac8"
+          test "$(git -C target rev-parse HEAD)" = "c7b122ae46ecd9d67599606e38f487cebb567981"
       - name: Clean root and trading-engine installation (single setup)
         shell: bash
         run: |
@@ -68,6 +68,13 @@ jobs:
             /SOL_DISTRIBUTION_INCOMPLETE/.test(repl),'all_wallet_funding_preflight_and_fail_closed');
           requireInvariant(rotation.split('advanceWalletRotationStage(').length-1===2 &&
             /ROTATION_INCOMPLETE/.test(read('src/sessionRunner.ts')),'crash_persisted_rotation_stages');
+          const recovery=read('src/dynamicTrade.ts');
+          requireInvariant(recovery.includes('Starting bounded token recovery') &&
+            recovery.includes('Starting bounded SOL recovery') &&
+            !recovery.includes('Promise.allSettled('),'bounded_all_wallet_collection');
+          requireInvariant(read('src/utility.ts').includes('SOL_DISTRIBUTION_BALANCE_NOT_VERIFIED') &&
+            read('src/boundedCustodyBatch.ts').includes('Array.from({ length: count }'),
+            'verified_recipient_balances_and_explicit_skipped_outcomes');
           NODE
       - name: Full offline unit regression including new custody and Jito tests
         run: cd target && ./node_modules/.bin/jest --config jest.config.js --runInBand --no-cache
