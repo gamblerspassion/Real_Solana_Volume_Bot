@@ -23,7 +23,7 @@ jobs:
           git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
           sha="$(git -C target rev-parse HEAD)"
           echo "JUPITER_TESTED_SHA=$sha"
-          test "$sha" = "1b16a973f0f7dae05c2e5cf18253ccf3a7c791d9"
+          test "$sha" = "099bfdc29d268fd99d274b15bdb37db63898392a"
       - name: Restore locked JavaScript dependencies (no lifecycle scripts)
         run: |
           cd target/src && npm ci --ignore-scripts --no-audit --no-fund
