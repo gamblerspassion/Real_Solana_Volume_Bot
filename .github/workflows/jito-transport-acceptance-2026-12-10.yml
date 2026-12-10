@@ -25,7 +25,7 @@ jobs:
         run: |
           git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
           echo "CUSTODY_ACCEPTANCE_SHA=$(git -C target rev-parse HEAD)"
-          test "$(git -C target rev-parse HEAD)" = "1e90b7ff3a605c3b1a0686d8f57158513a896e4a"
+          test "$(git -C target rev-parse HEAD)" = "3978766f8be23ef7cd37d8c00472293c53228853"
       - name: Clean root and trading-engine installation (single setup)
         shell: bash
         run: |
