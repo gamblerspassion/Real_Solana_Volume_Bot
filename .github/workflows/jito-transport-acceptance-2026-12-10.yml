@@ -25,7 +25,7 @@ jobs:
         run: |
           git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
           echo "CUSTODY_ACCEPTANCE_SHA=$(git -C target rev-parse HEAD)"
-          test "$(git -C target rev-parse HEAD)" = "c7b122ae46ecd9d67599606e38f487cebb567981"
+          test "$(git -C target rev-parse HEAD)" = "aa0ec37fb0f68cbe6d1d502d1b04d919a15c6695"
       - name: Clean root and trading-engine installation (single setup)
         shell: bash
         run: |
@@ -75,6 +75,15 @@ jobs:
           requireInvariant(read('src/utility.ts').includes('SOL_DISTRIBUTION_BALANCE_NOT_VERIFIED') &&
             read('src/boundedCustodyBatch.ts').includes('Array.from({ length: count }'),
             'verified_recipient_balances_and_explicit_skipped_outcomes');
+          const tradeJournal=read('src/tradeJournal.ts'),custodyJournal=read('src/custodyJournal.ts');
+          requireInvariant(tradeJournal.includes('JITO_BUNDLE_INCOMPLETE_JOURNAL') &&
+            tradeJournal.includes('JITO_BUNDLE_PARTIAL_SETTLEMENT') &&
+            read('src/jito.ts').includes('bundleKey,bundle.length'), 'complete_atomic_jito_recovery');
+          requireInvariant(custodyJournal.includes('syncJournalDirectory(file)') &&
+            custodyJournal.includes('CUSTODY_JOURNAL_SIGNATURE_MISMATCH'), 'durable_exact_custody_identity');
+          requireInvariant(read('src/sessionRunner.ts').includes('main().catch(') &&
+            read('app/api/internal/auto-sweep/route.ts').includes('reconcileCustodyJournal'),
+            'crash_startup_and_scheduled_sweep_fail_closed');
           NODE
       - name: Full offline unit regression including new custody and Jito tests
         run: cd target && ./node_modules/.bin/jest --config jest.config.js --runInBand --no-cache
