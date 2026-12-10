@@ -15,6 +15,7 @@ jobs:
       - name: Query only public Solana mainnet wallet addresses for SOL, SPL and Token-2022
         shell: bash
         run: |
+          python3 - <<'PY'
           import json, urllib.request, urllib.error, datetime, time
           ADDRESSES=[["Admin","G5CAX63hL5m7GRDfGKodQNwhcnfFybDhedSVwCf89HJD"],["Trading #1","F4CTcLAuF47fHPsCfP7xN5yxUZae5k8tKGfQeGgjksnd"],["Trading #2","F96rZ7iAinWKhqw4D7vJeT6UujrK7aLed47r6we88iWY"],["Trading #3","BWd1E5SAJZNkS2H6uxFoTuuoTXmSBiZ2MFEJqbE8G6y3"],["Trading #4","Hj3gHxqq6Cq7eongLXEUpgRB5ekvG9rvbHi5wmzCB7VY"],["Trading #5","SHedYLqL4UwXky8AhRzWPFaCrheLEnPoyt2X1wnohhW"],["Trading #6","5GfMasmbqYeXaLnNRGGzg9d1mEz1GnaioPQ7geG7jLFL"],["Trading #7","JD5Pi3QcVXZhn2TpC6cciRLhbXYQ5scvvyiZTAGjGvXx"]]
           ENDPOINTS=['https://api.mainnet-beta.solana.com','https://solana-rpc.publicnode.com','https://solana.drpc.org','https://rpc.ankr.com/solana']
@@ -66,3 +67,4 @@ jobs:
               print('WALLET_AUDIT_RESULT '+json.dumps(record,separators=(',',':')),flush=True)
               time.sleep(0.15)
           print('WALLET_AUDIT_DONE',flush=True)
+          PY
