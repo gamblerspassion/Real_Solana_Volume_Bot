@@ -66,7 +66,7 @@ jobs:
           requireInvariant(/planNextLapFunding/.test(rotation) &&
             /requireUnfunded: true/.test(rotation) &&
             /SOL_DISTRIBUTION_INCOMPLETE/.test(repl),'all_wallet_funding_preflight_and_fail_closed');
-          requireInvariant((rotation.match(/advanceWalletRotationStage\\(/g)||[]).length===2 &&
+          requireInvariant(rotation.split('advanceWalletRotationStage(').length-1===2 &&
             /ROTATION_INCOMPLETE/.test(read('src/sessionRunner.ts')),'crash_persisted_rotation_stages');
           NODE
       - name: Full offline unit regression including new custody and Jito tests
