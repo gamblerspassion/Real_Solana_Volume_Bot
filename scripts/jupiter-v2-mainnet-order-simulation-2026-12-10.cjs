@@ -35,8 +35,8 @@ async function json(url){
 }
 async function getMany(keys){
   const out=[];
-  for(let i=0;i<keys.length;i+=20) {
-    const b=await conn.getMultipleAccountsInfo(keys.slice(i,i+20),'confirmed');
+  for(let i=0;i<keys.length;i+=8) {
+    const b=await conn.getMultipleAccountsInfo(keys.slice(i,i+8),'confirmed');
     out.push(...b);
   }
   return out;
