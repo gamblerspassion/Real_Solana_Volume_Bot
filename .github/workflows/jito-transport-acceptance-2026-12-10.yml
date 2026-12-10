@@ -25,7 +25,7 @@ jobs:
         run: |
           git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
           echo "CUSTODY_ACCEPTANCE_SHA=$(git -C target rev-parse HEAD)"
-          test "$(git -C target rev-parse HEAD)" = "3bb0e677f1bef397a033df6d8fb273e4924a8dc4"
+          test "$(git -C target rev-parse HEAD)" = "b3c1e7637de018c6007d4c43baac70972a262ca5"
       - name: Clean root and trading-engine installation (single setup)
         shell: bash
         run: |
@@ -58,6 +58,16 @@ jobs:
           requireInvariant(/sendJitoBundle/.test(launch)&&!/sendBundle\(|pollBundle\(/.test(launch),'unified_jito_launch');
           requireInvariant(/backupLaunchKeys/.test(launch)&&/backupWalletsVerified/.test(launch),'encrypted_pre_funding_backup');
           requireInvariant(/isIdempotentFailure/.test(auto),'stop_unknown_auto_restart');
+          const rotation=read('src/dynamicTrade.ts');
+          const repl=read('src/utility.ts');
+          requireInvariant(rotation.indexOf('await distributeSol(')>0 &&
+            rotation.indexOf('await distributeTokens(')>rotation.indexOf('await distributeSol('),
+            'SOL_confirmed_before_token_distribution');
+          requireInvariant(/planNextLapFunding/.test(rotation) &&
+            /requireUnfunded: true/.test(rotation) &&
+            /SOL_DISTRIBUTION_INCOMPLETE/.test(repl),'all_wallet_funding_preflight_and_fail_closed');
+          requireInvariant((rotation.match(/advanceWalletRotationStage\\(/g)||[]).length===2 &&
+            /ROTATION_INCOMPLETE/.test(read('src/sessionRunner.ts')),'crash_persisted_rotation_stages');
           NODE
       - name: Full offline unit regression including new custody and Jito tests
         run: cd target && ./node_modules/.bin/jest --config jest.config.js --runInBand --no-cache
