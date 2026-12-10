@@ -13,7 +13,7 @@ jobs:
     env:
       RPC_URL: https://solana-rpc.publicnode.com
       DRY_RUN: 'true'
-      TARGET_SHA: 099bfdc29d268fd99d274b15bdb37db63898392a
+      TARGET_SHA: 1bfddbbf2b158376cbaacd9d1cffe52779ebc345
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
