@@ -81,7 +81,7 @@ async function probe(mint){
     result.stage='order';
     const req={inputMint:WSOL,outputMint:mint,inputAmountBaseUnits:'1000000',
       maxInputAmountBaseUnits:'1000000',taker,slippageBps:100,maxFeeBps:200,
-      timeoutMs:15000,excludeRouters:'jupiterz,dflow,okx'};
+      timeoutMs:15000,excludeRouters:'jupiterz,dflow,okx',priorityFeeLamports:50000,broadcastFeeType:'maxCap'};
     const order=await prepareStandaloneJupiterOrder(req,{
       apiKey:process.env.JUPITER_API_KEY||'',
     });
@@ -129,7 +129,7 @@ async function probe(mint){
         inputMint:mint,outputMint:WSOL,inputAmountBaseUnits:input.toString(),
         maxInputAmountBaseUnits:input.toString(),taker,
         slippageBps:100,maxFeeBps:200,timeoutMs:15000,
-        excludeRouters:'jupiterz,dflow,okx',
+        excludeRouters:'jupiterz,dflow,okx',priorityFeeLamports:50000,broadcastFeeType:'maxCap',
       },{apiKey:process.env.JUPITER_API_KEY||''});
       result.sell.router=reverse.router;
       result.sell.transactionBytes=reverse.transactionBytes;
