@@ -36,7 +36,7 @@ jobs:
         run: |
           cd target
           ./node_modules/.bin/jest --config jest.config.js --runInBand
-      - name: Real first-party Pump and protected PumpSwap: 4 mainnet simulations, NO broadcasts
+      - name: 'Real first-party Pump and protected PumpSwap: 4 mainnet simulations, NO broadcasts'
         shell: bash
         run: |
           cp scripts/pump-direct-acceptance-2026-12-10.cjs target/src/pump-direct-acceptance.cjs
