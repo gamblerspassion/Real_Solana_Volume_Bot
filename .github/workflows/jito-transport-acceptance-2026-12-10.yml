@@ -40,6 +40,17 @@ jobs:
         run: |
           cd target
           ./node_modules/.bin/jest --config jest.config.js --runInBand
+      - name: Four actual signed Pump trade builders assembled into five-transaction Jito mock bundle
+        shell: bash
+        run: |
+          cp scripts/jito-four-actual-route-acceptance-2026-12-10.cjs target/src/jito-actual-route-acceptance.cjs
+          cd target/src
+          set +e
+          TS_NODE_TRANSPILE_ONLY=true TS_NODE_PROJECT=./tsconfig.json node -r ts-node/register/transpile-only jito-actual-route-acceptance.cjs > jito-actual-routes.log 2>&1
+          result=$?
+          grep -E 'RPC_READY|TEST_RESULT|FINAL_SUMMARY|JITO_|Error' jito-actual-routes.log | cut -c1-1050 || true
+          echo "JITO_ACTUAL_ROUTE_ACCEPTANCE_EXIT=$result"
+          exit "$result"
       - name: Runtime fallback guard
         run: |
           if grep -E 'fallbackBroadcast\(|falling back to direct broadcast' target/src/startTrading.ts; then
