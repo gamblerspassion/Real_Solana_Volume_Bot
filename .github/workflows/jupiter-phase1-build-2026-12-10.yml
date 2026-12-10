@@ -1,0 +1,32 @@
+name: Jupiter Phase 1 Next production compile (no deployment)
+on:
+  push:
+    branches: [diagnostics/jupiter-standalone-proof-2026-12-10]
+    paths: [.github/workflows/jupiter-phase1-build-2026-12-10.yml]
+permissions:
+  contents: read
+env:
+  NEXT_TELEMETRY_DISABLED: '1'
+  DRY_RUN: 'true'
+  JUPITER_SPOT_EXECUTION_ENABLED: 'false'
+jobs:
+  production-compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 17
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Clone exact Phase 1 code (production untouched)
+        run: |
+          git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
+          sha="$(git -C target rev-parse HEAD)"
+          echo "PHASE1_BUILD_SHA=$sha"
+          test "$sha" = "1bfddbbf2b158376cbaacd9d1cffe52779ebc345"
+      - name: Install frozen dependencies without lifecycle scripts
+        run: |
+          cd target/src && npm ci --ignore-scripts --no-audit --no-fund
+          cd .. && npm ci --ignore-scripts --no-audit --no-fund
+      - name: Compile Next production application without publishing
+        run: cd target && ./node_modules/.bin/next build
