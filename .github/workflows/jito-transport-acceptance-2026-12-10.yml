@@ -88,7 +88,7 @@ jobs:
           requireInvariant(cleanup.includes('0 wallet/session records deleted') &&
             !cleanup.includes('unlinkSync(full)'), 'preserve_aged_wallet_recovery_files');
           requireInvariant(manager.includes("'.interrupted'") &&
-            manager.includes("'/proc/'") && manager.includes('fs.fsyncSync(dirFd)') &&
+            manager.includes("'/proc/'") && manager.includes('fs.fsyncSync(dfd)') &&
             read('lib/wallet-recovery.ts').includes('fs.fsyncSync(fd)'),
             'durable_wallet_inventory_and_safe_orphan_pid_recovery');
           NODE
