@@ -1,4 +1,5 @@
 name: Real Jupiter V2 mainnet nonbroadcast order simulation
+# Public-RPC-compatible 8-account batches; never broadcasts trades.
 on:
   push:
     branches: [diagnostics/jupiter-standalone-proof-2026-12-10]
