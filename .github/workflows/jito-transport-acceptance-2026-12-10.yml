@@ -1,4 +1,4 @@
-name: Jito actual four-route builder-to-transport bridge (no sends)
+name: Trading and custody complete offline acceptance - 2026-12-10
 on:
   push:
     branches:
@@ -9,30 +9,57 @@ permissions:
   contents: read
 env:
   RPC_URL: https://solana-rpc.publicnode.com
+  NEXT_TELEMETRY_DISABLED: '1'
+  SESSION_ENCRYPTION_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
 jobs:
-  bridge:
+  custody-acceptance:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Fetch exact previously accepted draft commit
-        run: |
-          git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
-          echo "TESTED_DRAFT_SHA=$(git -C target rev-parse HEAD)"
-          test "$(git -C target rev-parse HEAD)" = "17be5481df0142d3a97a6d63da840239687baac4"
-      - name: Frozen trading dependency installation
-        run: cd target/src && npm ci --ignore-scripts --no-audit --no-fund
-      - name: Actual four signed swap builders into Jito localhost bundle (no broadcast)
+      - name: Clone exact draft changeset - no deployment
         shell: bash
         run: |
-          cp scripts/jito-four-actual-route-acceptance-2026-12-10.cjs target/src/jito-actual-route-acceptance.cjs
-          cd target/src
-          set +e
-          TS_NODE_TRANSPILE_ONLY=true TS_NODE_PROJECT=./tsconfig.json node -r ts-node/register/transpile-only jito-actual-route-acceptance.cjs > jito-actual-routes.log 2>&1
-          result=$?
-          grep -E 'RPC_READY|TEST_RESULT|FINAL_SUMMARY|JITO_|Error' jito-actual-routes.log | cut -c1-1200 || true
-          echo "JITO_ACTUAL_ROUTE_ACCEPTANCE_EXIT=$result"
-          exit "$result"
+          git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
+          echo "CUSTODY_ACCEPTANCE_SHA=$(git -C target rev-parse HEAD)"
+          test "$(git -C target rev-parse HEAD)" = "97e134a19b2addb925c3df667af10b1f466287be"
+      - name: Clean root and trading-engine installation (single setup)
+        shell: bash
+        run: |
+          cd target
+          npm ci --ignore-scripts --no-audit --no-fund
+          cd src
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Trading and launch TypeScript
+        run: cd target && ./node_modules/.bin/tsc --noEmit -p src/tsconfig.json
+      - name: Dashboard and API TypeScript
+        run: cd target && ./node_modules/.bin/tsc --noEmit -p tsconfig.json
+      - name: Static funds-safety release invariants
+        shell: bash
+        run: |
+          cd target
+          node - <<'NODE'
+          const fs=require('fs');
+          const read=p=>fs.readFileSync(p,'utf8');
+          const requireInvariant=(ok,label)=>{if(!ok)throw Error('INVARIANT_FAIL '+label);console.log('INVARIANT_PASS '+label)};
+          const close=read('app/api/sessions/[id]/close/route.ts');
+          const wallets=read('app/api/sessions/[id]/wallets/route.ts');
+          const launch=read('app/api/launch/route.ts');
+          const sweep=read('app/api/sessions/[id]/sweep/route.ts');
+          const adminSweep=read('app/api/admin/sweep/route.ts');
+          const auto=read('src/restartRunner.ts');
+          requireInvariant(!/burnChecked|createBurnInstruction/.test(close),'non_destructive_close');
+          requireInvariant(/requireEmptyCustodyTokenInventory/.test(close)&&/archivedWallets/.test(close)&&/holderWallets/.test(close),'all_generation_close');
+          requireInvariant(/withCustodyLock/.test(wallets)&&/withCustodyLock/.test(sweep)&&/withCustodyLock/.test(close)&&/withCustodyLock/.test(adminSweep),'exclusive_custody_lock');
+          requireInvariant(!/sendAndConfirmTransaction|withRetry\(/.test(wallets),'dashboard_no_blind_retry');
+          requireInvariant(/sendJitoBundle/.test(launch)&&!/sendBundle\(|pollBundle\(/.test(launch),'unified_jito_launch');
+          requireInvariant(/backupLaunchKeys/.test(launch)&&/backupWalletsVerified/.test(launch),'encrypted_pre_funding_backup');
+          requireInvariant(/isIdempotentFailure/.test(auto),'stop_unknown_auto_restart');
+          NODE
+      - name: Full offline unit regression including new custody and Jito tests
+        run: cd target && ./node_modules/.bin/jest --config jest.config.js --runInBand --no-cache
+      - name: Production application compile (no deployment)
+        run: cd target && ./node_modules/.bin/next build
