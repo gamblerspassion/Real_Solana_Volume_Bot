@@ -18,6 +18,7 @@ async function jsonGet(url){
   }catch(e){return {status:null,ok:false,data:null,error:String(e.message).slice(0,180)}}
   finally{clearTimeout(timer)}
 }
+async function run(){
 const fx=await jsonGet(SOURCES.solPrice);
 console.log('MARKET_CHECK_UTC '+new Date().toISOString());
 console.log('SOL_FIAT_REFERENCE '+JSON.stringify({source:'CoinGecko Solana USD price',status:fx.status,priceUSD:fx.data?.solana?.usd??null,solTotal:SOL_LAMPORTS/1e9,solValueUSD:fx.data?.solana?.usd?(SOL_LAMPORTS/1e9)*fx.data.solana.usd:null,error:fx.error}));
@@ -42,3 +43,5 @@ for(const t of tokens){
   console.log('JUPITER_EXACT_SELL_QUOTE '+JSON.stringify({mint:t.mint,tokens:whole,status:quote.status,outSol:quote.data?.outAmount?Number(quote.data.outAmount)/1e9:null,priceImpactPct:quote.data?.priceImpactPct??null,routeHops:quote.data?.routePlan?.length??0,contextSlot:quote.data?.contextSlot??null,error:quote.error||quote.data?.error||null}).slice(0,1200));
 }
 console.log('MARKET_CHECK_COMPLETE');
+}
+run().catch(e=>{console.error('MARKET_CHECK_ERROR '+String(e.message));process.exitCode=1});
