@@ -1,0 +1,37 @@
+name: Jupiter Phase 1 browser wallet E2E (mocked network, no trades)
+on:
+  push:
+    branches: [diagnostics/jupiter-standalone-proof-2026-12-10]
+    paths: [.github/workflows/jupiter-phase1-browser-2026-12-10.yml]
+permissions:
+  contents: read
+env:
+  DRY_RUN: 'true'
+  JUPITER_SPOT_EXECUTION_ENABLED: 'false'
+  NEXT_TELEMETRY_DISABLED: '1'
+  RPC_URL: https://api.mainnet-beta.solana.com
+jobs:
+  wallet-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Fetch precise unreleased Phase 1 commit
+        run: |
+          git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
+          sha="$(git -C target rev-parse HEAD)"
+          echo "BROWSER_TESTED_SHA=$sha"
+          test "$sha" = "6f79e874c4ce11fa51991170fc82b8eb2978cfd2"
+      - name: Install exact source dependencies
+        run: |
+          cd target/src && npm ci --ignore-scripts --no-audit --no-fund
+          cd .. && npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install isolated Chromium browser
+        run: cd target && ./node_modules/.bin/playwright install --with-deps chromium
+      - name: Verify browser external-wallet signing, finality UX and no unknown-outcome retries
+        run: |
+          cd target
+          ./node_modules/.bin/playwright test tests/e2e/standalone-jupiter-phase-one.spec.ts --project=chromium --retries=0 --workers=1 --reporter=line
