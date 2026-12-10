@@ -5,6 +5,8 @@ on:
       - diagnostics/pumpportal-current-acceptance-2026-12-10
     paths:
       - .github/workflows/pumpportal-current-acceptance-2026-12-10.yml
+env:
+  RPC_URL: https://solana-rpc.publicnode.com
 permissions:
   contents: read
 jobs:
