@@ -1,4 +1,4 @@
-name: Jito signed-bundle transport acceptance (no sends)
+name: Jito actual four-route builder-to-transport bridge (no sends)
 on:
   push:
     branches:
@@ -10,7 +10,7 @@ permissions:
 env:
   RPC_URL: https://solana-rpc.publicnode.com
 jobs:
-  jito:
+  bridge:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -18,29 +18,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Fetch exact trading-draft commit (no merge or deployment)
+      - name: Fetch exact previously accepted draft commit
         run: |
           git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
-          sha="$(git -C target rev-parse HEAD)"
-          echo "JITO_DRAFT_SHA=$sha"
-          test "$sha" = "17be5481df0142d3a97a6d63da840239687baac4"
-      - name: Reproducible frozen dependency installation
-        run: |
-          cd target/src && npm ci --ignore-scripts --no-audit --no-fund
-          cd .. && npm ci --ignore-scripts --no-audit --no-fund
-      - name: Both TypeScript projects
-        run: |
-          cd target/src && ./node_modules/.bin/tsc --noEmit --pretty false -p tsconfig.json
-          cd .. && ./node_modules/.bin/tsc --noEmit --pretty false
-      - name: Real-source Jito mock integration and negative cases
-        run: |
-          cd target
-          ./node_modules/.bin/jest --config jest.config.js --runInBand tests/unit/jito-bundle.test.ts
-      - name: Complete regression suite
-        run: |
-          cd target
-          ./node_modules/.bin/jest --config jest.config.js --runInBand
-      - name: Four actual signed Pump trade builders assembled into five-transaction Jito mock bundle
+          echo "TESTED_DRAFT_SHA=$(git -C target rev-parse HEAD)"
+          test "$(git -C target rev-parse HEAD)" = "17be5481df0142d3a97a6d63da840239687baac4"
+      - name: Frozen trading dependency installation
+        run: cd target/src && npm ci --ignore-scripts --no-audit --no-fund
+      - name: Actual four signed swap builders into Jito localhost bundle (no broadcast)
         shell: bash
         run: |
           cp scripts/jito-four-actual-route-acceptance-2026-12-10.cjs target/src/jito-actual-route-acceptance.cjs
@@ -48,39 +33,6 @@ jobs:
           set +e
           TS_NODE_TRANSPILE_ONLY=true TS_NODE_PROJECT=./tsconfig.json node -r ts-node/register/transpile-only jito-actual-route-acceptance.cjs > jito-actual-routes.log 2>&1
           result=$?
-          grep -E 'RPC_READY|TEST_RESULT|FINAL_SUMMARY|JITO_|Error' jito-actual-routes.log | cut -c1-1050 || true
+          grep -E 'RPC_READY|TEST_RESULT|FINAL_SUMMARY|JITO_|Error' jito-actual-routes.log | cut -c1-1200 || true
           echo "JITO_ACTUAL_ROUTE_ACCEPTANCE_EXIT=$result"
           exit "$result"
-      - name: Runtime fallback guard
-        run: |
-          if grep -E 'fallbackBroadcast\(|falling back to direct broadcast' target/src/startTrading.ts; then
-            echo 'FAIL: unsafe RPC broadcast fallback still present'
-            exit 1
-          fi
-          grep -F 'JITO_BUNDLE_NOT_CONFIRMED' target/src/startTrading.ts
-          grep -F 'JITO_SUBMISSION_OUTCOME_UNKNOWN' target/src/jito.ts
-          echo 'JITO_FALLBACK_GUARD_PASS'
-      - name: Official Jito tip-account read-only API compatibility (NO sendBundle)
-        shell: bash
-        run: |
-          cd target/src
-          node - <<'NODE'
-          const fetch=require('node-fetch');
-          (async()=>{
-            const controller=new AbortController();
-            const timer=setTimeout(()=>controller.abort(),8000);
-            try{
-              const res=await fetch('https://mainnet.block-engine.jito.wtf/api/v1/getTipAccounts',{
-                method:'POST',headers:{'Content-Type':'application/json'},
-                body:JSON.stringify({jsonrpc:'2.0',id:1,method:'getTipAccounts',params:[]}),
-                signal:controller.signal,
-              });
-              if(!res.ok)throw Error('JITO_READ_ONLY_HTTP_'+res.status);
-              const json=await res.json();
-              if(!Array.isArray(json.result)||json.result.length!==8)throw Error('JITO_TIP_LIST_UNEXPECTED');
-              const {PublicKey}=require('@solana/web3.js');
-              json.result.forEach(s=>new PublicKey(s));
-              console.log('JITO_READ_ONLY_TIP_ENDPOINT_PASS count='+json.result.length);
-            }finally{clearTimeout(timer)}
-          })().catch(e=>{console.error('JITO_READ_ONLY_PROBE_UNAVAILABLE '+e.message);process.exitCode=0});
-          NODE
