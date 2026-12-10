@@ -25,7 +25,7 @@ jobs:
         run: |
           git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
           echo "CUSTODY_ACCEPTANCE_SHA=$(git -C target rev-parse HEAD)"
-          test "$(git -C target rev-parse HEAD)" = "138017f1d2e762894e6c6122177866b0fc9b3ce7"
+          test "$(git -C target rev-parse HEAD)" = "45cfd52f40d03b4301af5d52e4d01d9e77c86358"
       - name: Clean root and trading-engine installation (single setup)
         shell: bash
         run: |
@@ -91,6 +91,19 @@ jobs:
             manager.includes("'/proc/'") && manager.includes('fs.fsyncSync(dfd)') &&
             read('lib/wallet-recovery.ts').includes('fs.fsyncSync(fd)'),
             'durable_wallet_inventory_and_safe_orphan_pid_recovery');
+          const gate=read('src/parentStartGate.ts'),runner=read('src/sessionRunner.ts');
+          requireInvariant(manager.includes("BOT_START_GATE:'1'") &&
+            manager.includes("proc.stdin.end(") &&
+            manager.indexOf('this.writePidFile(live.fileName,proc.pid)') <
+              manager.indexOf('proc.stdin.end(') &&
+            runner.indexOf('waitForDurableParentStart(process.stdin') <
+              runner.indexOf('const connection = new Connection') &&
+            gate.includes('BOT_START_GATE_PARENT_DISCONNECTED'),
+            'child_cannot_submit_before_parent_fsync');
+          requireInvariant(manager.includes('SESSION_EXISTING_CHILD_NOT_RECONCILED') &&
+            manager.includes('expectedPid') &&
+            read('src/utility.ts').includes('ROTATION_PREVIOUS_GENERATION_UNRESOLVED'),
+            'no_double_owners_or_incomplete_generation_overwrite');
           NODE
       - name: Full offline unit regression including new custody and Jito tests
         run: cd target && ./node_modules/.bin/jest --config jest.config.js --runInBand --no-cache
