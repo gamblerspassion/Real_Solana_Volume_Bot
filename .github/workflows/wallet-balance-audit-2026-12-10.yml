@@ -1,4 +1,4 @@
-name: Solana Wallet Mainnet Read Only Balance Audit
+name: Solana Remaining Three Wallet Token Recheck
 on:
   push:
     branches:
@@ -10,61 +10,44 @@ permissions:
 jobs:
   balance-audit:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 4
     steps:
-      - name: Query only public Solana mainnet wallet addresses for SOL, SPL and Token-2022
+      - name: Confirm legacy SPL and Token-2022 accounts in three zero-SOL wallets
         shell: bash
         run: |
           python3 - <<'PY'
-          import json, urllib.request, urllib.error, datetime, time
-          ADDRESSES=[["Admin","G5CAX63hL5m7GRDfGKodQNwhcnfFybDhedSVwCf89HJD"],["Trading #1","F4CTcLAuF47fHPsCfP7xN5yxUZae5k8tKGfQeGgjksnd"],["Trading #2","F96rZ7iAinWKhqw4D7vJeT6UujrK7aLed47r6we88iWY"],["Trading #3","BWd1E5SAJZNkS2H6uxFoTuuoTXmSBiZ2MFEJqbE8G6y3"],["Trading #4","Hj3gHxqq6Cq7eongLXEUpgRB5ekvG9rvbHi5wmzCB7VY"],["Trading #5","SHedYLqL4UwXky8AhRzWPFaCrheLEnPoyt2X1wnohhW"],["Trading #6","5GfMasmbqYeXaLnNRGGzg9d1mEz1GnaioPQ7geG7jLFL"],["Trading #7","JD5Pi3QcVXZhn2TpC6cciRLhbXYQ5scvvyiZTAGjGvXx"]]
-          ENDPOINTS=['https://api.mainnet-beta.solana.com','https://solana-rpc.publicnode.com','https://solana.drpc.org','https://rpc.ankr.com/solana']
-          PROGRAMS={'SPL':'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA','Token-2022':'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'}
-          def query(method,params,limit=4):
-              errors=[]
-              for endpoint in ENDPOINTS[:limit]:
+          import json,urllib.request,urllib.error,time,datetime
+          WALLETS=[["Trading #5","SHedYLqL4UwXky8AhRzWPFaCrheLEnPoyt2X1wnohhW"],["Trading #6","5GfMasmbqYeXaLnNRGGzg9d1mEz1GnaioPQ7geG7jLFL"],["Trading #7","JD5Pi3QcVXZhn2TpC6cciRLhbXYQ5scvvyiZTAGjGvXx"]]
+          PROGRAMS=[('SPL','TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'),('Token-2022','TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb')]
+          url='https://api.mainnet-beta.solana.com'
+          def rpc(method,params):
+              for attempt in range(4):
+                  req=urllib.request.Request(url,data=json.dumps({'jsonrpc':'2.0','id':1,'method':method,'params':params}).encode(),headers={'Content-Type':'application/json','User-Agent':'Mozilla/5.0 read-only-wallet-check'})
                   try:
-                      body=json.dumps({'jsonrpc':'2.0','id':1,'method':method,'params':params}).encode()
-                      req=urllib.request.Request(endpoint,body,headers={'Content-Type':'application/json','User-Agent':'Mozilla/5.0 public-wallet-balance-audit'})
-                      with urllib.request.urlopen(req,timeout=8) as res:
-                          payload=json.load(res)
-                      if payload.get('error'):
-                          errors.append(endpoint+': '+str(payload['error'])[:140])
+                      with urllib.request.urlopen(req,timeout=9) as r:
+                          obj=json.load(r)
+                      if obj.get('error'): return None,'RPC '+str(obj['error'])[:200]
+                      return obj['result'],None
+                  except urllib.error.HTTPError as e:
+                      if e.code==429 and attempt<3:
+                          time.sleep(5+attempt*2)
                           continue
-                      if 'result' not in payload: raise ValueError('No result')
-                      return payload['result'],endpoint,None
-                  except Exception as exc:
-                      errors.append(endpoint+': '+str(exc)[:140])
-              return None,None,'; '.join(errors)
-          print('LIVE_SOLANA_AUDIT_UTC '+datetime.datetime.now(datetime.timezone.utc).isoformat(),flush=True)
-          list_addrs=[a for _,a in ADDRESSES]
-          multi,source,merr=query('getMultipleAccounts',[list_addrs,{'encoding':'base64','commitment':'confirmed'}])
-          if multi is None: print('MULTIPLE_ACCOUNT_QUERY_FAILED '+str(merr)[:500],flush=True)
-          for index,(name,address) in enumerate(ADDRESSES):
-              record={'wallet':name,'address':address,'sol_lamports':None,'token_accounts':[],'token_queries_verified':[],'errors':[],'slot':None}
-              if multi and len(multi.get('value',[]))==len(ADDRESSES):
-                  account=multi['value'][index]
-                  record['sol_lamports']=int(account['lamports']) if account else 0
-                  record['slot']=multi.get('context',{}).get('slot')
-                  record['sol_source']=source
-              else:
-                  balance,bsrc,error=query('getBalance',[address,{'commitment':'confirmed'}])
-                  if balance is not None:
-                      record['sol_lamports']=int(balance['value'])
-                      record['slot']=balance.get('context',{}).get('slot')
-                      record['sol_source']=bsrc
-                  else: record['errors'].append('SOL balance '+str(error)[:280])
-              for label,program in PROGRAMS.items():
-                  result,source,error=query('getTokenAccountsByOwner',[address,{'programId':program},{'encoding':'jsonParsed','commitment':'confirmed'}])
-                  if result is None:
-                      record['errors'].append(label+' balance '+str(error)[:280])
-                      continue
-                  record['token_queries_verified'].append(label)
-                  for account in result.get('value',[]):
-                      info=account.get('account',{}).get('data',{}).get('parsed',{}).get('info',{})
-                      bal=info.get('tokenAmount',{})
-                      record['token_accounts'].append({'account':account.get('pubkey'),'mint':info.get('mint'),'program':label,'amount_raw':bal.get('amount'),'decimals':bal.get('decimals'),'uiAmountString':bal.get('uiAmountString')})
-              print('WALLET_AUDIT_RESULT '+json.dumps(record,separators=(',',':')),flush=True)
-              time.sleep(0.15)
-          print('WALLET_AUDIT_DONE',flush=True)
+                      return None,'HTTP '+str(e.code)
+                  except Exception as e: return None,str(e)[:200]
+              return None,'retry exhausted'
+          print('TOKEN_RECHECK_AT '+datetime.datetime.now(datetime.timezone.utc).isoformat(),flush=True)
+          for label,address in WALLETS:
+              outcome={'wallet':label,'address':address,'verified':[],'accounts':[],'errors':[]}
+              for programName,programId in PROGRAMS:
+                  result,error=rpc('getTokenAccountsByOwner',[address,{'programId':programId},{'encoding':'jsonParsed','commitment':'confirmed'}])
+                  if result is None:outcome['errors'].append(programName+': '+str(error))
+                  else:
+                      outcome['verified'].append(programName)
+                      for acct in result.get('value',[]):
+                          info=acct.get('account',{}).get('data',{}).get('parsed',{}).get('info',{})
+                          amount=info.get('tokenAmount',{})
+                          outcome['accounts'].append({'token_program':programName,'mint':info.get('mint'),'amount':amount.get('amount'),'decimals':amount.get('decimals')})
+                  time.sleep(3)
+              print('TOKEN_RECHECK_RESULT '+json.dumps(outcome,separators=(',',':')),flush=True)
+          print('TOKEN_RECHECK_COMPLETE',flush=True)
           PY
