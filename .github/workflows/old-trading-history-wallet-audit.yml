@@ -1,4 +1,4 @@
-name: Historical trading wallet keys and holdings (read only)
+name: Complete historical trading wallet token recheck (read only)
 on:
   push:
     branches:
@@ -8,14 +8,12 @@ on:
 permissions:
   contents: read
 jobs:
-  scan:
+  token-recheck:
     runs-on: ubuntu-latest
-    timeout-minutes: 9
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
-      - name: Verify scanner source syntax
-        run: node --check scripts/old-trading-history-wallet-audit.cjs
-      - name: Inspect old trading files and Git history; query only public wallet balances
-        env:
-          SCAN_REPO_URL: https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git
-        run: node scripts/old-trading-history-wallet-audit.cjs
+      - name: Verify audit source
+        run: node --check scripts/old-trading-token-recheck.cjs
+      - name: Recheck only previously rate-limited legacy token balances, no builds or transactions
+        run: node scripts/old-trading-token-recheck.cjs
