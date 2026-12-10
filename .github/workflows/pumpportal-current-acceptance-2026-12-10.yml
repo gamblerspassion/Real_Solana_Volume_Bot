@@ -26,7 +26,7 @@ jobs:
       - name: Install updated official Pump SDK safely
         run: |
           cd target/src && npm install --ignore-scripts --no-audit --no-fund
-          node -e 'let p=require("@pump-fun/pump-sdk/package.json");console.log("OFFICIAL_PUMP_SDK_VERSION="+p.version);if(p.version!=="4.3.1")process.exit(1)'
+          npm ls --depth=0 @pump-fun/pump-sdk | grep -F '@pump-fun/pump-sdk@4.3.1'
           cd .. && npm ci --ignore-scripts --no-audit --no-fund
       - name: Compile trading code and dashboard
         run: |
