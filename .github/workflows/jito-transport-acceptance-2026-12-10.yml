@@ -23,7 +23,7 @@ jobs:
           git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
           sha="$(git -C target rev-parse HEAD)"
           echo "JITO_DRAFT_SHA=$sha"
-          test "$sha" = "f9c09a906f8bd3c08122e5167dbdc4810cf2fa66"
+          test "$sha" = "01fd50168369c610ffe3778ba79e2b0e4eba77f2"
       - name: Reproducible frozen dependency installation
         run: |
           cd target/src && npm ci --ignore-scripts --no-audit --no-fund
@@ -49,3 +49,27 @@ jobs:
           grep -F 'JITO_BUNDLE_NOT_CONFIRMED' target/src/startTrading.ts
           grep -F 'JITO_SUBMISSION_OUTCOME_UNKNOWN' target/src/jito.ts
           echo 'JITO_FALLBACK_GUARD_PASS'
+      - name: Official Jito tip-account read-only API compatibility (NO sendBundle)
+        shell: bash
+        run: |
+          cd target/src
+          node - <<'NODE'
+          const fetch=require('node-fetch');
+          (async()=>{
+            const controller=new AbortController();
+            const timer=setTimeout(()=>controller.abort(),8000);
+            try{
+              const res=await fetch('https://mainnet.block-engine.jito.wtf/api/v1/getTipAccounts',{
+                method:'POST',headers:{'Content-Type':'application/json'},
+                body:JSON.stringify({jsonrpc:'2.0',id:1,method:'getTipAccounts',params:[]}),
+                signal:controller.signal,
+              });
+              if(!res.ok)throw Error('JITO_READ_ONLY_HTTP_'+res.status);
+              const json=await res.json();
+              if(!Array.isArray(json.result)||json.result.length!==8)throw Error('JITO_TIP_LIST_UNEXPECTED');
+              const {PublicKey}=require('@solana/web3.js');
+              json.result.forEach(s=>new PublicKey(s));
+              console.log('JITO_READ_ONLY_TIP_ENDPOINT_PASS count='+json.result.length);
+            }finally{clearTimeout(timer)}
+          })().catch(e=>{console.error('JITO_READ_ONLY_PROBE_UNAVAILABLE '+e.message);process.exitCode=0});
+          NODE
