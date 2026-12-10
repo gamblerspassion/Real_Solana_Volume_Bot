@@ -24,7 +24,7 @@ jobs:
           git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
           sha="$(git -C target rev-parse HEAD)"
           echo "BROWSER_TESTED_SHA=$sha"
-          test "$sha" = "eb4df57aa1cf5c2a8408e17863b8e913548e2f8f"
+          test "$sha" = "55cf0763a63e5ea36c935c38bd52ccf28762fdbd"
       - name: Install exact source dependencies
         run: |
           cd target/src && npm ci --ignore-scripts --no-audit --no-fund
