@@ -22,10 +22,10 @@ jobs:
           git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
           sha="$(git -C target rev-parse HEAD)"
           echo "TESTED_SHA=$sha"
-          test "$sha" = "f8fa9cce904ec712e1b1ca22f624884cc9dbe28f"
-      - name: Install updated official Pump SDK safely
+          test "$sha" = "dec56db887a082ed37742153b4b75d3d406c611f"
+      - name: Install from committed frozen npm lockfiles
         run: |
-          cd target/src && npm install --ignore-scripts --no-audit --no-fund
+          cd target/src && npm ci --ignore-scripts --no-audit --no-fund
           npm ls --depth=0 @pump-fun/pump-sdk | grep -F '@pump-fun/pump-sdk@4.3.1'
           cd .. && npm ci --ignore-scripts --no-audit --no-fund
       - name: Compile trading code and dashboard
@@ -47,15 +47,14 @@ jobs:
           grep -E 'RPC_READY|TEST_RESULT|FINAL_SUMMARY|PUMP_DIRECT|ERROR|Error' pump-direct-results.log | cut -c1-1000 || true
           echo "ACCEPTANCE_EXIT_CODE=$exitcode"
           exit "$exitcode"
-      - name: Emit lockfile in numbered base64 chunks for deterministic repository update
+      - name: Verify committed lockfile matches frozen installation
         if: success()
         shell: bash
         run: |
+          cd target/src
           node - <<'NODE'
-          const fs=require('fs'),crypto=require('crypto');
-          const raw=fs.readFileSync('target/src/package-lock.json');
-          console.log('NEW_LOCK_SHA256 '+crypto.createHash('sha256').update(raw).digest('hex'));
-          const b=raw.toString('base64');
-          for(let i=0;i<b.length;i+=2500)console.log('LOCK_CHUNK_'+String(i/2500).padStart(4,'0')+' '+b.slice(i,i+2500));
-          console.log('NEW_LOCK_CHUNK_COUNT '+Math.ceil(b.length/2500));
+          const p=require('./package-lock.json');
+          if(p.packages['node_modules/@pump-fun/pump-sdk'].version!=='4.3.1')throw Error('Not pinned');
+          if(p.packages[''].dependencies['@pump-fun/pump-sdk']!=='4.3.1')throw Error('Manifest mismatch');
+          console.log('FROZEN_SDK_LOCK_PASS');
           NODE
