@@ -23,7 +23,7 @@ jobs:
           git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
           sha="$(git -C target rev-parse HEAD)"
           echo "JITO_DRAFT_SHA=$sha"
-          test "$sha" = "01fd50168369c610ffe3778ba79e2b0e4eba77f2"
+          test "$sha" = "17be5481df0142d3a97a6d63da840239687baac4"
       - name: Reproducible frozen dependency installation
         run: |
           cd target/src && npm ci --ignore-scripts --no-audit --no-fund
