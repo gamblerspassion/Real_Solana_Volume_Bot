@@ -1,0 +1,19 @@
+name: Read-only liquidity and sell quote valuation of legacy Solana tokens
+on:
+  push:
+    branches:
+      - diagnostics/pumpportal-current-acceptance-2026-12-10
+    paths:
+      - .github/workflows/old-token-market-price-check.yml
+permissions:
+  contents: read
+jobs:
+  lookup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate script
+        run: node --check scripts/read-only-legacy-token-market-value.cjs
+      - name: Fetch DexScreener GeckoTerminal Jupiter and CoinGecko public data read only
+        run: node scripts/read-only-legacy-token-market-value.cjs
