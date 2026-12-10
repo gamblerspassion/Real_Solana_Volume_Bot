@@ -1,0 +1,18 @@
+name: Actions runner smoke test (no trades)
+on:
+  push:
+    branches: [diagnostics/actions-runner-smoke-2026-12-10]
+    paths: [.github/workflows/actions-runner-smoke-2026-12-10.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  runner-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Prove runner starts
+        shell: bash
+        run: |
+          echo "GAMBLERS_GITHUB_ACTIONS_RUNNER_STARTED"
+          date -u
