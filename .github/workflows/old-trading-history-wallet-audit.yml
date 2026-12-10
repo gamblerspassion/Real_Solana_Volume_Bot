@@ -1,0 +1,21 @@
+name: Historical trading wallet keys and holdings (read only)
+on:
+  push:
+    branches:
+      - diagnostics/pumpportal-current-acceptance-2026-12-10
+    paths:
+      - .github/workflows/old-trading-history-wallet-audit.yml
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify scanner source syntax
+        run: node --check scripts/old-trading-history-wallet-audit.cjs
+      - name: Inspect old trading files and Git history; query only public wallet balances
+        env:
+          SCAN_REPO_URL: https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git
+        run: node scripts/old-trading-history-wallet-audit.cjs
