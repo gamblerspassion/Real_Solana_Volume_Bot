@@ -25,7 +25,7 @@ jobs:
           git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
           actual="$(git -C target rev-parse HEAD)"
           echo "PILOT_SOURCE_SHA=$actual"
-          test "$actual" = "72f9d632cb0d6fd960dfd090cc11f1fd244ba619"
+          test "$actual" = "8adab2f79f75e473562cfb01c12895fbaacd5c7c"
       - name: Install locked dependencies once
         run: |
           cd target/src && npm ci --ignore-scripts --no-audit --no-fund
