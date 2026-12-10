@@ -1,0 +1,51 @@
+name: Jito signed-bundle transport acceptance (no sends)
+on:
+  push:
+    branches:
+      - diagnostics/pumpportal-current-acceptance-2026-12-10
+    paths:
+      - .github/workflows/jito-transport-acceptance-2026-12-10.yml
+permissions:
+  contents: read
+env:
+  RPC_URL: https://solana-rpc.publicnode.com
+jobs:
+  jito:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Fetch exact trading-draft commit (no merge or deployment)
+        run: |
+          git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
+          sha="$(git -C target rev-parse HEAD)"
+          echo "JITO_DRAFT_SHA=$sha"
+          test "$sha" = "f9c09a906f8bd3c08122e5167dbdc4810cf2fa66"
+      - name: Reproducible frozen dependency installation
+        run: |
+          cd target/src && npm ci --ignore-scripts --no-audit --no-fund
+          cd .. && npm ci --ignore-scripts --no-audit --no-fund
+      - name: Both TypeScript projects
+        run: |
+          cd target/src && ./node_modules/.bin/tsc --noEmit --pretty false -p tsconfig.json
+          cd .. && ./node_modules/.bin/tsc --noEmit --pretty false
+      - name: Real-source Jito mock integration and negative cases
+        run: |
+          cd target
+          ./node_modules/.bin/jest --config jest.config.js --runInBand tests/unit/jito-bundle.test.ts
+      - name: Complete regression suite
+        run: |
+          cd target
+          ./node_modules/.bin/jest --config jest.config.js --runInBand
+      - name: Runtime fallback guard
+        run: |
+          if grep -E 'fallbackBroadcast\(|falling back to direct broadcast' target/src/startTrading.ts; then
+            echo 'FAIL: unsafe RPC broadcast fallback still present'
+            exit 1
+          fi
+          grep -F 'JITO_BUNDLE_NOT_CONFIRMED' target/src/startTrading.ts
+          grep -F 'JITO_SUBMISSION_OUTCOME_UNKNOWN' target/src/jito.ts
+          echo 'JITO_FALLBACK_GUARD_PASS'
