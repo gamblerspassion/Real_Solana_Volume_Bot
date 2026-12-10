@@ -5,6 +5,9 @@ on:
     paths: [.github/workflows/jupiter-standalone-proof-2026-12-10.yml]
 permissions:
   contents: read
+env:
+  RPC_URL: https://api.mainnet-beta.solana.com
+  DRY_RUN: 'true'
 jobs:
   test:
     runs-on: ubuntu-latest
