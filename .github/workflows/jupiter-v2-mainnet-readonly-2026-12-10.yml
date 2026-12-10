@@ -1,0 +1,30 @@
+name: Real Jupiter V2 mainnet nonbroadcast order simulation
+on:
+  push:
+    branches: [diagnostics/jupiter-standalone-proof-2026-12-10]
+    paths: [.github/workflows/jupiter-v2-mainnet-readonly-2026-12-10.yml]
+permissions:
+  contents: read
+jobs:
+  read-only-simulation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      RPC_URL: https://solana-rpc.publicnode.com
+      DRY_RUN: 'true'
+      TARGET_SHA: 099bfdc29d268fd99d274b15bdb37db63898392a
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Fetch exact Jupiter implementation; never deploy
+        run: |
+          git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
+          test "$(git -C target rev-parse HEAD)" = "$TARGET_SHA"
+      - name: Install locked trading dependencies only
+        run: cd target/src && npm ci --ignore-scripts --no-audit --no-fund
+      - name: Mainnet V2 order + real RPC simulateTransaction (NO sign/send/execute)
+        run: |
+          cp scripts/jupiter-v2-mainnet-order-simulation-2026-12-10.cjs target/src/jupiter-mainnet-readonly.cjs
+          cd target/src && node jupiter-mainnet-readonly.cjs
