@@ -15,6 +15,7 @@ require.extensions['.ts'] = (mod, filename) => {
   mod._compile(output,filename);
 };
 const {Connection,PublicKey,SystemProgram}=require('@solana/web3.js');
+const {getAssociatedTokenAddressSync,TOKEN_PROGRAM_ID,TOKEN_2022_PROGRAM_ID}=require('@solana/spl-token');
 const {prepareStandaloneJupiterOrder}=require('./jupiterOrder.ts');
 const {reviewStandaloneJupiterInstructions}=require('./jupiterInstructionPolicy.ts');
 const {simulateStandaloneJupiterOrder}=require('./jupiterOrderSimulation.ts');
@@ -103,6 +104,52 @@ async function probe(mint){
     result.signed=false;result.broadcast=false;
     result.pass=simulation.status==='simulated-success'&&result.provedOrderBytes&&
       result.requiredSigners===1&&result.blockHeightPresent&&result.auditPassed===true;
+    // Independent token -> SOL order using an existing public holder's
+    // on-chain verified ATA balance. Signatures remain absent; simulation only.
+    // A sell failure is separately reported and never masked as a pass.
+    result.sell={attempted:true,passed:false,stage:'mint-and-ATA-check'};
+    try {
+      const mintPubkey=new PublicKey(mint),walletPubkey=new PublicKey(taker);
+      const mintInfo=await conn.getAccountInfo(mintPubkey,'confirmed');
+      if(!mintInfo)throw Error('SELL_MINT_MISSING');
+      const tokenProgram=mintInfo.owner.equals(TOKEN_2022_PROGRAM_ID)?
+        TOKEN_2022_PROGRAM_ID:TOKEN_PROGRAM_ID;
+      if(!mintInfo.owner.equals(tokenProgram))throw Error('SELL_UNSUPPORTED_MINT_OWNER');
+      const ata=getAssociatedTokenAddressSync(mintPubkey,walletPubkey,false,tokenProgram);
+      const ataInfo=await conn.getAccountInfo(ata,'confirmed');
+      if(!ataInfo||ataInfo.data.length<72||!ataInfo.owner.equals(tokenProgram)||
+        !ataInfo.data.subarray(0,32).equals(mintPubkey.toBuffer())||
+        !ataInfo.data.subarray(32,64).equals(walletPubkey.toBuffer()))
+        throw Error('SELL_VERIFIED_ATA_UNAVAILABLE');
+      const held=ataInfo.data.readBigUInt64LE(64),quoted=BigInt(order.expectedOutputAmountBaseUnits);
+      const input=held/10n<quoted?held/10n:quoted;
+      if(input<1n)throw Error('SELL_HOLDER_INSUFFICIENT_TOKEN');
+      result.sell.stage='order';
+      const reverse=await prepareStandaloneJupiterOrder({
+        inputMint:mint,outputMint:WSOL,inputAmountBaseUnits:input.toString(),
+        maxInputAmountBaseUnits:input.toString(),taker,
+        slippageBps:100,maxFeeBps:200,timeoutMs:15000,
+        excludeRouters:'jupiterz,dflow,okx',
+      },{apiKey:process.env.JUPITER_API_KEY||''});
+      result.sell.router=reverse.router;
+      result.sell.transactionBytes=reverse.transactionBytes;
+      result.sell.stage='instruction-review';
+      const sellAudit=await reviewStandaloneJupiterInstructions(reverse,conn);
+      result.sell.auditPassed=sellAudit.passed;
+      result.sell.instructionCount=sellAudit.instructionCount;
+      result.sell.stage='simulation';
+      const sellSimulation=await simulateStandaloneJupiterOrder(reverse,conn);
+      result.sell.status=sellSimulation.status;
+      result.sell.error=sellSimulation.err===null?null:
+        JSON.stringify(sellSimulation.err).slice(0,160);
+      result.sell.unitsConsumed=sellSimulation.unitsConsumed;
+      result.sell.simulationSlot=sellSimulation.slot;
+      result.sell.passed=sellAudit.passed&&sellSimulation.status==='simulated-success'&&
+        reverse.requiredSigners.length===1&&
+        reverse.transactionBytes>=80&&reverse.transactionBytes<=1232;
+    }catch(sellError){
+      result.sell.failure=safe('',sellError);result.sell.passed=false;
+    }
   }catch(e){result.status='probe-unavailable';result.failure=safe('',e);result.pass=false;}
   output.push(result);
   console.log('JUPITER_MAINNET_READONLY_RESULT '+JSON.stringify(result));
