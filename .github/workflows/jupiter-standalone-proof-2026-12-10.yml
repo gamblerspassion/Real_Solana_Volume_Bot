@@ -1,0 +1,47 @@
+name: Jupiter standalone safety regression proof (no trades)
+on:
+  push:
+    branches: [diagnostics/jupiter-standalone-proof-2026-12-10]
+    paths: [.github/workflows/jupiter-standalone-proof-2026-12-10.yml]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Clone exact draft implementation commit (no production changes)
+        shell: bash
+        run: |
+          git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
+          sha="$(git -C target rev-parse HEAD)"
+          echo "JUPITER_TESTED_SHA=$sha"
+          test "$sha" = "1b16a973f0f7dae05c2e5cf18253ccf3a7c791d9"
+      - name: Restore locked JavaScript dependencies (no lifecycle scripts)
+        run: |
+          cd target/src && npm ci --ignore-scripts --no-audit --no-fund
+          cd .. && npm ci --ignore-scripts --no-audit --no-fund
+      - name: Type-check trading engine and Next.js application
+        run: |
+          cd target/src && ./node_modules/.bin/tsc --noEmit --pretty false --project tsconfig.json
+          cd .. && ./node_modules/.bin/tsc --noEmit --pretty false
+      - name: Targeted Jupiter and swap regression tests (no network broadcast)
+        run: |
+          cd target
+          ./node_modules/.bin/jest --config jest.config.js --runInBand \
+            tests/unit/jupiter-order.test.ts \
+            tests/unit/jupiter-signed-order.test.ts \
+            tests/unit/jupiter-execution-outcome.test.ts \
+            tests/unit/jupiter-quote.test.ts \
+            tests/unit/jupiter-receipt.test.ts \
+            tests/unit/jupiter-simulation.test.ts \
+            tests/unit/spot-route-discovery.test.ts \
+            tests/unit/standalone-spot-preview.test.ts
+      - name: Full offline unit suite regression (no live trades, no build)
+        run: |
+          cd target
+          ./node_modules/.bin/jest --config jest.config.js --runInBand
