@@ -22,7 +22,7 @@ jobs:
           git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
           sha="$(git -C target rev-parse HEAD)"
           echo "TESTED_SHA=$sha"
-          test "$sha" = "166f5e7b222903c832503e7160aff5e8dee43e50"
+          test "$sha" = "f8fa9cce904ec712e1b1ca22f624884cc9dbe28f"
       - name: Install updated official Pump SDK safely
         run: |
           cd target/src && npm install --ignore-scripts --no-audit --no-fund
