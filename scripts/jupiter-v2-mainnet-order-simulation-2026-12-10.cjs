@@ -15,7 +15,8 @@ require.extensions['.ts'] = (mod, filename) => {
   mod._compile(output,filename);
 };
 const {Connection,PublicKey,SystemProgram}=require('@solana/web3.js');
-const {prepareCompatibleStandaloneJupiterOrder}=require('./jupiterOrder.ts');
+const {prepareStandaloneJupiterOrder}=require('./jupiterOrder.ts');
+const {reviewStandaloneJupiterInstructions}=require('./jupiterInstructionPolicy.ts');
 const {simulateStandaloneJupiterOrder}=require('./jupiterOrderSimulation.ts');
 const RPC=process.env.RPC_URL||'https://solana-rpc.publicnode.com';
 const WSOL='So11111111111111111111111111111111111111112';
@@ -79,14 +80,19 @@ async function probe(mint){
     result.stage='order';
     const req={inputMint:WSOL,outputMint:mint,inputAmountBaseUnits:'1000000',
       maxInputAmountBaseUnits:'1000000',taker,slippageBps:100,maxFeeBps:200,
-      timeoutMs:15000};
-    const order=await prepareCompatibleStandaloneJupiterOrder(req,{
+      timeoutMs:15000,excludeRouters:'jupiterz,dflow,okx'};
+    const order=await prepareStandaloneJupiterOrder(req,{
       apiKey:process.env.JUPITER_API_KEY||'',
     });
     result.router=order.router;
     result.transactionBytes=order.transactionBytes;
     result.requiredSigners=order.requiredSigners.length;
     result.blockHeightPresent=order.lastValidBlockHeight!==null;
+    result.stage='instruction-review';
+    const audit=await reviewStandaloneJupiterInstructions(order,conn);
+    result.auditPassed=audit.passed;
+    result.instructionCount=audit.instructionCount;
+    result.topLevelPrograms=audit.programIds;
     result.stage='simulation';
     const simulation=await simulateStandaloneJupiterOrder(order,conn);
     result.status=simulation.status;
@@ -96,7 +102,7 @@ async function probe(mint){
     result.provedOrderBytes=order.transactionBytes>80&&order.transactionBytes<=1232;
     result.signed=false;result.broadcast=false;
     result.pass=simulation.status==='simulated-success'&&result.provedOrderBytes&&
-      result.requiredSigners===1&&result.blockHeightPresent;
+      result.requiredSigners===1&&result.blockHeightPresent&&result.auditPassed===true;
   }catch(e){result.status='probe-unavailable';result.failure=safe('',e);result.pass=false;}
   output.push(result);
   console.log('JUPITER_MAINNET_READONLY_RESULT '+JSON.stringify(result));
