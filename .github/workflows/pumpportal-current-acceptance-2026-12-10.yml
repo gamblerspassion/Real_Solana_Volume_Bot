@@ -1,4 +1,5 @@
 name: PumpPortal pinned-venue nonbroadcast acceptance
+# Recheck sell route with raw mint-decimal read (non-indexed RPC).
 on:
   push:
     branches:
